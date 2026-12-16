@@ -27,6 +27,15 @@ def _refs(text):
     return set(extract_externalized_refs(text)) | set(extract_ingest_externalized_refs(text))
 
 
+def guard_native(db):
+    """Prevent delayed writes, including from processes that survived deletion."""
+    for target in (physical_messages(db), "summary_nodes"):
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS mnemonikon_guard_{target}
+            BEFORE INSERT ON {target} WHEN EXISTS (SELECT 1 FROM mnemonikon_retired
+            WHERE source='hermes' AND thread_id=new.session_id)
+            BEGIN SELECT RAISE(ABORT,'retired_session'); END""")
+
+
 def purge(db, source, ids, *, native=False, history=False):
     """Caller owns BEGIN IMMEDIATE. Use receipts, never a prefix match on a session."""
     if not ids or source not in ("codex", "hermes") or (native and source != "hermes"):
@@ -51,14 +60,8 @@ def purge(db, source, ids, *, native=False, history=False):
             exclude = "" if native else "AND store_id NOT IN (SELECT store_id FROM mnemonikon_items)"
             db.execute(f"""INSERT OR IGNORE INTO retire_messages SELECT store_id FROM {table}
                 WHERE session_id=? {exclude}""", (tid,))
-    # The native plugin and service use different stores. Guard native delayed
-    # publishes even when another Hermes process outlives the source session.
     if native:
-        for target in (table, "summary_nodes"):
-            db.execute(f"""CREATE TRIGGER IF NOT EXISTS mnemonikon_guard_{target}
-                BEFORE INSERT ON {target} WHEN EXISTS (SELECT 1 FROM mnemonikon_retired
-                WHERE source='hermes' AND thread_id=new.session_id)
-                BEGIN SELECT RAISE(ABORT,'retired_session'); END""")
+        guard_native(db)
     messages = "SELECT id FROM retire_messages"
     nodes = "SELECT id FROM retire_nodes"
     sessions = "SELECT id FROM retire_sessions"
@@ -281,6 +284,16 @@ def reconcile(profile_dir, source, home, *, history=False):
             retired = hermes_deleted(home)
             known = {r[0] for r in db.execute(
                 "SELECT thread_id FROM mnemonikon_retired WHERE source='hermes'")}
+            from .unified import unified
+            if unified(db):
+                ids = retired - known
+                if ids:
+                    keys = [(r[0],) for tid in ids for r in db.execute(
+                        "SELECT store_id FROM messages WHERE session_id=?", (tid,))]
+                    _queues(profile_dir, source, ids, keys)
+                count = _apply(db, source, ids, history=True)
+                sweep_files(db, profile_dir)
+                return count
             count = _apply(db, source, retired - known, history=history)
             with closing(_connect(home / "lcm.db", "rw")) as local:
                 schema(local)

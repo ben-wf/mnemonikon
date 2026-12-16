@@ -433,7 +433,8 @@ def _register(ctx):
         engine._desktop_follow_stop = start_desktop_follow(
             bridge, engine._hermes_home, bridge.desktop_sync_after,
         )
-    if (config.embeddings_enabled and config.embedding_auto_index
+    if (not getattr(engine._store, "unified", False)
+            and config.embeddings_enabled and config.embedding_auto_index
             and config.embedding_provider == "local-e5" and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following
         engine._embedding_follow_stop = start_following(engine._store.db_path, config)

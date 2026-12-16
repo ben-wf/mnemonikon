@@ -115,6 +115,10 @@ def _run_pooled_knn(
     try:
         with (store_lock if store_lock is not None else nullcontext()):
             vector_conn = getattr(store, "_conn", None)
+            if isinstance(vector_conn, sqlite3.Connection) and not getattr(store, "_reader_bound", False):
+                from .unified import scope_reader
+                scope_reader(vector_conn, engine)
+                store._reader_bound = True
             if vector_conn is not None:
                 vector_conn.set_progress_handler(
                     lambda: 1 if time.monotonic() >= deadline else 0, 1000
@@ -361,6 +365,8 @@ def hydrate_chunk_hits(
             timeout=max(0.001, require_remaining("database connection")),
         )
         conn.row_factory = sqlite3.Row
+        from .unified import scope_reader
+        scope_reader(conn, engine)
         conn.execute("PRAGMA query_only=ON")
         conn.set_progress_handler(
             lambda: 1 if time.monotonic() >= deadline else 0,
@@ -465,6 +471,8 @@ def hydrate_semantic_nodes(
         require_remaining("database connection")
         conn.row_factory = sqlite3.Row
         require_remaining("connection setup")
+        from .unified import scope_reader
+        scope_reader(conn, engine)
         conn.execute("PRAGMA query_only=ON")
         require_remaining("connection setup")
         conn.set_progress_handler(

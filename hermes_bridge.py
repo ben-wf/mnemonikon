@@ -39,6 +39,9 @@ def configured_bridge(ctx, engine):
                 or not all(isinstance(p, str) and Path(p).is_absolute() for p in projects)):
             raise ValueError()
         client = LocalClient(config.get("home", "~/.mnemonikon"), config["profile"], timeout=1.5)
+        if (getattr(engine._store, "unified", False)
+                and engine._store.db_path != client.home / "profiles" / config["profile"] / "lcm.db"):
+            raise ValueError("unexpected sharing profile")
         bridge = HermesBridge(client, set(projects), engine._store, cli=cli, desktop=desktop,
                               owners=owners, full=full)
         after = config.get("desktop_sync_after")
@@ -129,7 +132,7 @@ class HermesBridge:
         self.desktop_sync_after = None
         self.owners = owners or {}
         self.full = full
-        self.adapter = "hermes-" + _digest(str(Path(store.db_path).absolute()), sorted(projects),
+        self.adapter = "hermes-" + _digest(str(Path(getattr(store, "queue_path", store.db_path)).absolute()), sorted(projects),
                                            cli, sorted(self.owners.items()), full)[:24]
         # Adding Desktop must not strand another platform's retry queue or
         # let a different platform flush it after consent changes.

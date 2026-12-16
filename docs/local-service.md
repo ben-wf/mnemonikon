@@ -50,9 +50,9 @@ assert original["content"] == item["content"]
   the whole profile. Separate profiles prevent accidental overlap. They do
   not provide isolation against other processes running as that user.
   The source label identifies provenance and grants no permissions.
-- Service profiles are separate from existing Hermes profiles. Keep the
-  service on its own archive until migration and exclusive ownership are
-  tested. Never link an active Hermes database into a service profile.
+- Profiles start separately. Only [verified consolidation](mnemonikon.md#consolidating-a-full-private-profile)
+  enables native Hermes writes. Never symlink an active SQLite database.
+  The service reports `unified: true` for a consolidated profile.
 - The service enables LCM's built-in sensitive-pattern redaction on new
   writes. This is best effort. Send only approved text. Retrieved content
   may still be sent to a model by a client.
@@ -77,8 +77,8 @@ ingest with the same identity and payload to resolve an uncertain commit.
 | `recall` | Query and optional limit (1–20). Returns ranked excerpts, character offsets, origins, references, search arms and coverage. |
 | `fetch` | Reference, optional character offset and limit (1–16,000). Returns the stored text window, total character count and origin. |
 
-Ingestion commits the message and its native identity in the same SQLite
-transaction. Replaying a different project, role, timestamp or text under that identity
+Codex ingestion commits the message and receipt together. In unified mode,
+Hermes ingestion verifies an existing original and atomically adds its receipt. Replaying a different project, role, timestamp or text under that identity
 returns `item_conflict`. Optional [local deletion tracking](local-adapters.md#local-deletion-tracking)
 rejects replay with `thread_deleted`. Edits and branch reconciliation
 remain adapter work. References identify the archive and

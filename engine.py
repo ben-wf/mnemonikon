@@ -701,6 +701,12 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
 
     def _resolve_db_path(self, hermes_home: str = "") -> Path:
         """Resolve the SQLite path for the active Hermes profile/home."""
+        from .unified import binding
+        directory = binding(hermes_home or Path.home() / ".hermes")
+        if directory:
+            if self._config.database_path and Path(self._config.database_path) != directory / "lcm.db":
+                raise ValueError("conflicting archive paths")
+            return directory / "lcm.db"
         if self._config.database_path:
             return Path(self._config.database_path)
         if hermes_home:
@@ -720,6 +726,12 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
     def _bind_storage(self, db_path: str | Path, hermes_home: str = "") -> None:
         storage = ArchiveStorage(db_path, self._config, hermes_home)
         try:
+            from .unified import scope
+            storage.messages.unified = scope(storage.messages.connection, writer=True)
+            scope(storage.dag.connection, writer=True)
+            scope(storage.lifecycle.connection)
+            if storage.messages.unified:
+                storage.messages.queue_path = Path(hermes_home or Path.home() / ".hermes") / "lcm.db"
             self._assertion_extractor = None
             if storage.assertions is not None and self._config.assertion_extraction_enabled:
                 self._assertion_extractor = ModelAssertionExtractor(
@@ -3835,6 +3847,8 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         return json.dumps({"error": f"Unknown LCM tool: {name}"})
 
     def _database_path_source(self) -> str:
+        if getattr(self._store, "unified", False):
+            return "mnemonikon-archive.json"
         if self._config.database_path:
             return "config.database_path"
         if self._hermes_home:

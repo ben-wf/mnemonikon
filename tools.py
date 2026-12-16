@@ -2879,6 +2879,8 @@ def _retrieval_reader(engine: "LCMEngine", deadline: float):
         raise TimeoutError("retrieval read deadline exceeded")
     with closing(sqlite3.connect(uri, uri=True, timeout=remaining)) as conn:
         conn.row_factory = sqlite3.Row
+        from .unified import scope_reader
+        scope_reader(conn, engine)
         conn.execute("PRAGMA query_only=ON")
         conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         read_engine = copy.copy(engine)

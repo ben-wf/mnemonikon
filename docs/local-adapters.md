@@ -130,7 +130,7 @@ full passes it checks for changed thread metadata, receipt sets, missing
 message rows and pending work including paused turns. The minimum interval
 is 60 seconds. Each interval starts after the last pass. Fork parents are
 included for prefix checks. Retired IDs cannot be republished. A missing
-thread alone never requests deletion. The service remains the only writer.
+thread alone never requests deletion. The service owns Codex writes.
 The watcher prints aggregate `history_check` counters, including unresolved
 forks, unfinished turns, conflicts and paused signals. A deferred run retries
 within one minute. Use the same private profile and local account throughout.
@@ -175,6 +175,12 @@ automatically. To stop sharing, disable the plugin setting, remove the
 two generated hooks and stop the watcher. Existing data remains on disk.
 
 ## Full private profile
+
+For an existing, matching packed seed see [consolidation](mnemonikon.md#consolidating-a-full-private-profile).
+After binding, the plugin and service share one file. Desktop and gateway
+admission checks still apply. The adapter sends the original ID, platform
+message time and protected text for verification. A successful delivery
+records permission to share that row. Existing queue identities are retained.
 
 A full profile allows both hosts to search the entire shared collection
 explicitly via `mnemonikon_search` and page through a protected message via
@@ -292,8 +298,8 @@ delete method on the MCP or socket interface.
 
 * `--sync-hermes-deletions ~/.hermes` reads permanent profile-owned
   retirement markers in state.db, including existing markers, and rejects
-  archived, active, expiring and unscoped cases. It writes the plugin's
-  lcm.db in that home and this service's archive. For a seeded profile use
+  archived, active, expiring and unscoped cases. In separate mode it updates the native and service archives. In unified
+  mode it purges the shared archive once, including private native rows. For a seeded profile use
   `--ledger-history` to cover native rows that predate source receipts.
   Use the default SQLite layout and lcm-large-outputs directory.
 * `--sync-codex-deletions ~/.codex` observes imported threads with a local

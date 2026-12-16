@@ -36,12 +36,15 @@ def _identity(value):
 
 
 class ArchiveItems:
-    """Single-writer operations. Only the service opts into this additional table."""
+    """Service receipts for imported messages and approved native originals."""
 
     def __init__(self, core: MemoryCore, *, ledger_history=False):
         self.ledger_history = ledger_history
         self.core = core
         self.store = core._storage.messages
+        from .unified import unified
+        self.unified = unified(self.store.connection)
+        self.store._shared_history = ledger_history
         with self.store.write_transaction() as db:
             retirement_schema(db)
             db.execute("""
@@ -72,6 +75,18 @@ class ArchiveItems:
     def _reference(self, row):
         return f"mn1:{self.archive_id}:{row['store_id']}:{self._row_hash(row)}"
 
+    def _approve(self, db, thread, item, role, content, observed, project):
+        if project is not None or not re.fullmatch(r"[1-9][0-9]{0,18}", item) or int(item) >= 2**63:
+            raise ItemError("invalid_request")
+        row = self.store.get(int(item))
+        if (not row or row["session_id"] != thread or row["source"] not in ("desktop", "cli", "email")
+                or row["role"] != role or row["tool_calls"] or row["content"] != content
+                or row["observed_at"] != observed):
+            raise ItemError("stale_reference")
+        if db.execute("SELECT 1 FROM mnemonikon_items WHERE store_id=?", (int(item),)).fetchone():
+            raise ItemError("item_conflict")
+        return row
+
     def ingest(self, *, source, thread_id, turn_id, item_id, role, content, timestamp=None, project=None):
         key = tuple(map(_identity, (source, thread_id, turn_id, item_id)))
         if project is not None:
@@ -81,6 +96,8 @@ class ArchiveItems:
         _text(content, 200_000)
         observed = _normalize_observed_at(timestamp)
         if timestamp is not None and observed is None:
+            raise ItemError("invalid_request")
+        if self.unified and source not in ("codex", "hermes"):
             raise ItemError("invalid_request")
         fingerprint = _digest(role, content, observed)
         session = f"{source}:{thread_id}"
@@ -101,14 +118,24 @@ class ArchiveItems:
                 if not row or self._row_hash(row) != known[2]:
                     raise ItemError("stale_reference")
             else:
-                message = protect_message_for_ingest(
-                    {"role": role, "content": content, "timestamp": observed},
-                    config=self.core._config, hermes_home=str(self.core.profile_dir), session_id=session,
-                )
-                store_id = self.store._insert_message(
-                    session, message, _fallback_token_estimate(message["content"]), source, session,
-                )
-                row = self.store.get(store_id)
+                if self.unified and source == "hermes":
+                    row = self._approve(db, thread_id, item_id, role, content, observed, project)
+                    store_id = row["store_id"]
+                    # Offline indexing can precede admission. Invalidate the filtered
+                    # cache even if no new vectors will be generated for this row.
+                    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='lcm_chunk_meta'").fetchone():
+                        db.execute("""UPDATE lcm_embedding_profile SET data_version=data_version+1
+                            WHERE task='chunk' AND identity_hash IN (
+                                SELECT identity_hash FROM lcm_chunk_meta WHERE store_id=?)""", (store_id,))
+                else:
+                    message = protect_message_for_ingest(
+                        {"role": role, "content": content, "timestamp": observed},
+                        config=self.core._config, hermes_home=str(self.core.profile_dir), session_id=session,
+                    )
+                    store_id = self.store._insert_message(
+                        session, message, _fallback_token_estimate(message["content"]), source, session,
+                    )
+                    row = self.store.get(store_id)
                 db.execute("""
                     INSERT INTO mnemonikon_items
                     (source,thread_id,turn_id,item_id,store_id,input_hash,row_hash,project)
@@ -118,17 +145,22 @@ class ArchiveItems:
 
     def _origin(self, row):
         record = self.store.connection.execute("""
-            SELECT thread_id,turn_id,item_id,row_hash,project FROM mnemonikon_items WHERE store_id=?
+            SELECT thread_id,turn_id,item_id,row_hash,project,source FROM mnemonikon_items WHERE store_id=?
         """, (row["store_id"],)).fetchone()
         origin = {"source": row["source"], "session_id": row["session_id"],
                   "observed_at": row["observed_at"], "role": row["role"]}
         if record:
             if record[3] != self._row_hash(row):
                 raise ItemError("stale_reference")
+            if self.unified and record[5] == "hermes":
+                if record[0] != row["session_id"] or record[2] != str(row["store_id"]):
+                    raise ItemError("stale_reference")
+                origin.update(source="hermes", platform=row["source"])
             origin.update(thread_id=record[0], turn_id=record[1], item_id=record[2])
             if record[4] is not None:
                 origin["project"] = record[4]
-        elif self.ledger_history:
+        elif self.ledger_history and (not self.unified or self.store.connection.execute(
+                "SELECT 1 FROM mnemonikon_history WHERE store_id=?", (row["store_id"],)).fetchone()):
             # Native Ledger rows predate receipts and carry a platform in
             # source. Never manufacture a turn ID from a timestamp or position.
             origin.update(source="hermes", platform=row["source"],

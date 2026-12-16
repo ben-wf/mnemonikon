@@ -165,7 +165,8 @@ def get_large_output_storage_dir(config, hermes_home: str = "", *, create: bool)
                 _warn_externalization_path_outside_base(path, allowed_base)
     else:
         base = Path(hermes_home).expanduser().resolve() if hermes_home else Path("~/.hermes").expanduser().resolve()
-        path = base / DEFAULT_LARGE_OUTPUT_DIRNAME
+        from .unified import binding
+        path = (binding(base) or base) / DEFAULT_LARGE_OUTPUT_DIRNAME
         # Check containment within allowed base for default/hermes_home-based paths
         # Only enforced when LCM_HERMES_BASE_DIR is explicitly set
         env_base = os.environ.get("LCM_HERMES_BASE_DIR")

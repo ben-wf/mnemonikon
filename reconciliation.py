@@ -1,4 +1,4 @@
-"""Read-only delivery checks. The running service remains the only archive writer."""
+"""Read-only delivery checks. Only the service issues sharing receipts."""
 
 from collections import defaultdict
 from contextlib import closing
@@ -27,7 +27,10 @@ class Receipts:
             for tid, turn, item, project, fingerprint in db.execute(f"""
                 SELECT i.thread_id,i.turn_id,i.item_id,i.project,i.input_hash
                 FROM mnemonikon_items i JOIN {table} m ON m.store_id=i.store_id
-                WHERE i.source=? AND m.source=i.source AND m.session_id=i.source||':'||i.thread_id
+                WHERE i.source=? AND (
+                    (m.source=i.source AND m.session_id=i.source||':'||i.thread_id)
+                    OR (i.source='hermes' AND m.session_id=i.thread_id
+                        AND i.item_id=CAST(m.store_id AS TEXT) AND m.source IN ('cli','desktop','email')))
                 ORDER BY i.thread_id,i.turn_id,i.item_id""", (source,)):
                 self.threads[tid][turn, item] = project, fingerprint
 

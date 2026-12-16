@@ -46,7 +46,7 @@ remains separate.
 Run one per-user service per profile independently of Hermes and Codex.
 On macOS a user LaunchAgent can manage its lifetime. Clients connect
 through a Unix domain socket restricted to the current user. The service
-owns archive writes, optional local indexing and recall for its profile.
+owns Codex writes, admission receipts, optional local indexing and shared recall.
 Hermes retains its context engine and Codex retains its own compaction.
 
 | Location | Proposed use |
@@ -65,18 +65,46 @@ has chosen to share, including when resolving a reference.
 
 ## Existing Hermes installations
 
-Preserve the plugin identity, `lcm` engine name, configuration, commands,
-tools and archive format. Keep the configured database and external payload
-directory together at their existing paths. Reuse compatible E5 profiles,
-passage vectors and chunk vectors. A new home must never silently create an
-empty replacement archive for an existing profile.
+Hermes can run alone, exchange selected turns with a separate service
+profile, or bind to one consolidated private archive. The last option
+requires a verified, packed Hermes seed. Never point two independently
+initialized profiles at one file.
 
-Keep standalone Hermes operation available. The optional Hermes adapter
-currently copies selected turns into a separate
-service profile. For a future single-archive migration, route writes
-through the service and prevent a second indexer from starting. A service
-outage must be visible. Avoid silently switching to a competing writer.
-Test ownership transfer and rollback in an isolated profile before migration.
+### Consolidating a full private profile
+
+1. Rehearse on private SQLite online backups with matching copies of
+   `lcm-large-outputs`. Verify the intended service archive ID and confirm
+   that every historical user and assistant row in the seed may be shared.
+   The migration accepts an identical native seed plus Codex receipts.
+   Divergent native rows, separate Hermes receipts or mismatched payloads
+   require a separate migration.
+2. With the gateway, CLI, watcher and service stopped, retain recoverable
+   copies. Run `consolidation.consolidate(native_home, profile_dir, archive_id)`
+   using absolute Path objects. It compares messages, payloads, summaries,
+   links, vectors, receipts and retirements. The service keeps its reference
+   namespace and E5 cursors. Hermes supplies current lifecycle state. A
+   transaction records explicit historical membership and retirement guards.
+3. Put the verified ID in `profile_dir/archive-id`. Set
+   `HERMES_HOME/mnemonikon-archive.json` to a JSON object with `directory`
+   (absolute service profile directory) and `archive_id`. Keep both files
+   private. Use the same profile for the full Hermes bridge. Leave database
+   and payload overrides unset. Update external monitors to read the binding.
+   Move the previous native archive and payload directory aside with the
+   writers stopped. Use a single canonical SQLite path for WAL and locks.
+4. Restart the service with the existing E5 and deletion settings, then
+   the watcher and Hermes. Verify the archive ID, unified status, both
+   deletion workers, FTS counts, indexing backlog, original references
+   and active database handles before retiring the old copies. Roll back
+   before accepting new writes or reconcile those writes first.
+
+Hermes writes native rows and DAG nodes directly even during a service
+outage. Its standard LCM readers exclude Codex. The authorized shared tools
+use the service. Only the service follows the E5 cursor. A verified Hermes
+delivery attaches a receipt to the original row. An indexed row can be
+admitted later. With `--ledger-history`, the shared reader also sees the
+explicit historical membership recorded at migration. New rows without
+receipts stay private. These are application controls within one OS
+account. A process with direct filesystem access can read the entire archive.
 
 ## Codex history and new turns
 

@@ -115,7 +115,7 @@ class ProfileService:
             from .service_vectors import PassageCache
 
             _prepare_index(core, config)
-            self.passages = PassageCache(core.db_path)
+            self.passages = PassageCache(core.db_path, history=ledger_history)
             core._config._service_passages = self.passages
             core._config.recall_query_timeout_s = 1.1
             self.wake.set()
@@ -128,6 +128,8 @@ class ProfileService:
         result = {"profile": self.profile, "archive_id": self.items.archive_id,
                   "messages": messages, "fts_rows": indexed,
                   "embeddings": self.config.embedding_provider or "disabled"}
+        if self.items.unified:
+            result["unified"] = True
         if self.retention:
             result["deletion_sync"] = {name: self.sync_status.get(name, "starting") for name in self.retention}
         if self.config.embedding_auto_index:
@@ -277,6 +279,8 @@ async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=
     try:
         config = _settings(e5_home)
         with _listener(home, profile) as (directory, sock):
+            from .unified import check_profile
+            check_profile(directory)
             with MemoryCore(directory, config=config) as core, ExitStack() as cleanup:
                 if e5_home:
                     from .e5_runtime import E5Runtime

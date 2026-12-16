@@ -23,9 +23,10 @@ def conversation_matches(engine, query, limit, deadline):
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=.1)) as db:
             db.set_progress_handler(lambda: int(time.monotonic() >= until), 2000)
-            table = physical_messages(db)
+            from .unified import scope_reader
+            table = "messages" if scope_reader(db, engine) else physical_messages(db)
             # FTS5 can traverse the matching rowids backwards without a global
-            # sort. Filter on the physical table before expanding packed payloads.
+            # sort. Filter on visible rows before expanding packed payloads.
             cursor = db.execute(f"""
                 SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?
                   AND EXISTS (SELECT 1 FROM {table} AS m

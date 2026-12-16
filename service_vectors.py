@@ -22,7 +22,8 @@ class _Snapshot:
 class PassageCache:
     """One refreshing indexer, immutable blocks for concurrent readers."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, history=False):
+        self.history = history
         self.path = path
         self.snapshot = None
 
@@ -46,7 +47,11 @@ class PassageCache:
             old = self.snapshot
             if old and (identity, version) == (old.identity, old.version):
                 return
-            table = physical_messages(db)
+            from .unified import scope
+            if scope(db, shared=True, history=self.history):
+                table = "messages"
+            else:
+                table = physical_messages(db)
             count = db.execute(f"""
                 SELECT count(*) FROM lcm_chunk_meta c JOIN {table} m ON m.store_id=c.store_id
                 WHERE c.identity_hash=? AND c.archived=0 AND m.role IN ('user','assistant')

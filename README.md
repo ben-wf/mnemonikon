@@ -1,4 +1,18 @@
-# LCM Ledger for Hermes
+# Mnemonikon
+
+Mnemonikon aims to give Hermes and Codex a shared, searchable memory on one
+Mac. Each host keeps its own active conversation. Both should be able to
+contribute messages and retrieve passages with links back to their sources.
+
+**Status** · Design stage. This repository starts from
+[LCM Ledger v1.1.4](https://github.com/ben-wf/hermes-lcm-ledger/commit/df1a1870ca88843b8bb4740f1b476c014a86124f).
+The shared service, Codex integration and historical indexing are planned.
+See the [local architecture and first milestone](docs/mnemonikon.md).
+
+The following guide describes the inherited Hermes plugin. Its installation
+commands install Ledger. There is no separate Mnemonikon release yet.
+
+## LCM Ledger for Hermes
 
 LCM Ledger is a maintained Hermes-LCM fork for reliable local conversation
 archives, with SQLite concurrency fixes for macOS/APFS and native Hermes

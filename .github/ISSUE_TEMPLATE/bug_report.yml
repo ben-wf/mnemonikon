@@ -1,5 +1,5 @@
 name: Bug or regression report
-description: Report broken, incorrect, or regressed hermes-lcm-ledger behavior.
+description: Report broken, incorrect, or regressed mnemonikon behavior.
 title: "fix: "
 labels: ["bug"]
 body:
@@ -32,7 +32,7 @@ body:
       label: Minimal reproduction
       description: List exact steps, commands, config, or a small scenario that reproduces the issue.
       placeholder: |
-        1. Enable hermes-lcm-ledger with context.engine: lcm
+        1. Enable mnemonikon with context.engine: lcm
         2. Run ...
         3. Call ...
         4. Observe ...
@@ -43,7 +43,7 @@ body:
     id: version
     attributes:
       label: Version and branch
-      description: hermes-lcm-ledger version, branch, commit, or release tag.
+      description: mnemonikon version, branch, commit, or release tag.
       placeholder: v1.1.4, main, or commit SHA
     validations:
       required: true
@@ -61,7 +61,7 @@ body:
     id: config
     attributes:
       label: Relevant config
-      description: Include only the relevant hermes-lcm-ledger or Hermes config. Redact secrets.
+      description: Include only the relevant mnemonikon or Hermes config. Redact secrets.
       render: yaml
       placeholder: |
         context:

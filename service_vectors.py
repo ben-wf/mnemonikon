@@ -51,7 +51,7 @@ class PassageCache:
                 SELECT count(*) FROM lcm_chunk_meta c JOIN {table} m ON m.store_id=c.store_id
                 WHERE c.identity_hash=? AND c.archived=0 AND m.role IN ('user','assistant')
             """, (identity,)).fetchone()[0]
-            # Limit resident float data to 768 MiB. Keep Ledger's bounded-memory
+            # Limit resident float data to 768 MiB. Keep LCM's bounded-memory
             # path for larger profiles and cases without NumPy.
             if not 0 < count <= 524288:
                 self.snapshot = None

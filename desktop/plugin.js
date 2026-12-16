@@ -1,7 +1,7 @@
 import { gatewayActivationEpoch, host, useGatewayActivationEpoch, useValue } from '@hermes/plugin-sdk'
 import { createElement as h, useEffect, useState } from 'react'
 
-const pluginId = 'hermes-lcm-ledger'
+const pluginId = 'mnemonikon'
 const inputStyle = 'rounded border bg-background px-2 py-1 text-foreground'
 const buttonStyle = 'rounded border px-3 py-1 disabled:opacity-50'
 
@@ -34,14 +34,14 @@ function parse(field, raw) {
 }
 
 function sourceLabel(source) {
-  if (source === 'plugin_settings') return 'Ledger profile setting'
-  if (source === 'default') return 'Ledger default'
+  if (source === 'plugin_settings') return 'Mnemonikon profile setting'
+  if (source === 'default') return 'Mnemonikon default'
   return source.replace(/^env:/, 'Environment · ').replace(/^config_yaml:/, 'Hermes · ')
 }
 
 function control(field, raw, change, disabled) {
   const common = {
-    id: 'ledger-' + field.key, disabled, className: inputStyle,
+    id: 'mnemonikon-' + field.key, disabled, className: inputStyle,
     placeholder: field.automatic_path, value: raw, onChange: e => change(e.target.value)
   }
   if (field.type === 'boolean') return h('input', {
@@ -87,7 +87,7 @@ function runtimeLabel(field, runtime) {
   if (runtime?.matches && Object.hasOwn(runtime.matches, field.key)) {
     return runtime.matches[field.key] ? 'Loaded setting matches the gateway profile' : 'Loaded setting differs from the gateway profile'
   }
-  return 'Read when Ledger initializes'
+  return 'Read when Mnemonikon initializes'
 }
 
 function Form({ctx, profile, epoch}) {
@@ -151,10 +151,10 @@ function Form({ctx, profile, epoch}) {
   const filter = query.trim().toLowerCase()
   const fields = data?.fields.filter(f => [f.key, f.label, f.source].join(' ').toLowerCase().includes(filter)) ?? []
   return h('div', {className: 'grid gap-4'}, [
-    h('h2', {key: 'title', className: 'text-lg font-semibold'}, 'LCM Ledger · ' + profile),
+    h('h2', {key: 'title', className: 'text-lg font-semibold'}, 'Mnemonikon · ' + profile),
     h('p', {key: 'scope'}, runtime
       ? 'Inputs show resolved profile settings. Loaded values refer to the focused chat. Startup-only options show their configured value.'
-      : 'Inputs show resolved profile settings. Live settings for a focused Ledger chat are unavailable.'),
+      : 'Inputs show resolved profile settings. Live settings for a focused Mnemonikon chat are unavailable.'),
     h('div', {key: 'actions', className: 'flex flex-wrap gap-2'}, [
       h('input', {key: 'filter', className: inputStyle, type: 'search', placeholder: 'Find a setting', 'aria-label': 'Find a setting', value: query, onChange: e => setQuery(e.target.value)}),
       h('button', {key: 'reload', className: buttonStyle, disabled: busy || dirty, onClick: () => {setMessage(''); setRefresh(n => n + 1)}}, 'Refresh'),
@@ -164,7 +164,7 @@ function Form({ctx, profile, epoch}) {
     !data && !message && h('p', {key: 'loading', role: 'status'}, 'Loading profile settings…'),
     data && !fields.length && h('p', {key: 'empty'}, 'No matching settings.'),
     ...fields.map(field => h('div', {key: field.key, className: 'grid gap-1 border-b py-2'}, [
-      h('label', {key: 'label', htmlFor: 'ledger-' + field.key, className: 'font-medium'}, field.label),
+      h('label', {key: 'label', htmlFor: 'mnemonikon-' + field.key, className: 'font-medium'}, field.label),
       h('p', {key: 'desc', className: 'text-sm text-muted-foreground'}, field.description),
       h('div', {key: 'control'}, control(field, draft[field.key] ?? display(field), raw => edit(field, raw), busy)),
       h('small', {key: 'source'}, sourceLabel(field.source)),
@@ -181,8 +181,8 @@ function Settings({ctx}) {
 
 export default {
   id: pluginId,
-  name: 'LCM Ledger',
+  name: 'Mnemonikon',
   register(ctx) {
-    ctx.registerSettingsPage({id: 'profile', title: 'LCM Ledger', render: () => h(Settings, {ctx})})
+    ctx.registerSettingsPage({id: 'profile', title: 'Mnemonikon', render: () => h(Settings, {ctx})})
   }
 }

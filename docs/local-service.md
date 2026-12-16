@@ -53,7 +53,7 @@ assert original["content"] == item["content"]
 - Service profiles are separate from existing Hermes profiles. Keep the
   service on its own archive until migration and exclusive ownership are
   tested. Never link an active Hermes database into a service profile.
-- The service enables Ledger's built-in sensitive-pattern redaction on new
+- The service enables LCM's built-in sensitive-pattern redaction on new
   writes. This is best effort. Send only approved text. Retrieved content
   may still be sent to a model by a client.
 - For macOS, `python3 -B -m mnemonikon.service launch-agent --profile demo`
@@ -90,7 +90,7 @@ The standalone core finishes due FTS integrity checks before accepting
 writes. A large archive may take minutes to open. FTS5 needs the SQLite
 writer lock for this check. During a handover, stop the old owner and wait
 for its background checks and indexer to exit before opening the copy.
-Ledger's own automatic checks remain independent. Check SQLite, the FTS
+LCM's own automatic checks remain independent. Check SQLite, the FTS
 index, DAG links, payload references and both vector identities on the copy.
 Do not reset existing indexing cursors. A zero pending count covers the
 enrolled range and says nothing about text before enrollment.
@@ -130,7 +130,7 @@ float32 passage vectors in memory (up to 768 MiB of vector data plus IDs,
 temporary buffers and the model). It loads the matrix after indexing catches
 up. A matching profile and data version are required for use. Pure appends
 extend the matrix. Replacements and deletions invalidate it. Filtered and
-explicitly bounded searches retain Ledger's ordinary scan path.
+explicitly bounded searches retain LCM's ordinary scan path.
 
 The service budgets 1.1 seconds for hybrid recall, including the query
 embedding. During matrix warmup, without NumPy, or above the size limit,

@@ -11,9 +11,9 @@ else
   TARGET_ROOT="$HERMES_HOME_DIR"
 fi
 
-PLUGIN_TARGET="$TARGET_ROOT/plugins/hermes-lcm-ledger"
-SKILL_SOURCE="$REPO_ROOT/skills/hermes-lcm-ledger"
-SKILL_TARGET="$TARGET_ROOT/skills/hermes-lcm-ledger"
+PLUGIN_TARGET="$TARGET_ROOT/plugins/mnemonikon"
+SKILL_SOURCE="$REPO_ROOT/skills/mnemonikon"
+SKILL_TARGET="$TARGET_ROOT/skills/mnemonikon"
 
 preflight_target() {
   local label="$1"
@@ -63,7 +63,7 @@ if [[ ! -e "$SKILL_TARGET" && ! -L "$SKILL_TARGET" ]]; then
 fi
 
 cat <<EOF
-Installed hermes-lcm-ledger at:
+Installed mnemonikon at:
   $PLUGIN_TARGET
 
 Discoverable skill:
@@ -73,7 +73,7 @@ Activation requires both:
 
 plugins:
   enabled:
-    - hermes-lcm-ledger
+    - mnemonikon
 
 context:
   engine: lcm
@@ -81,6 +81,6 @@ context:
 Verification:
   1. Restart Hermes.
   2. Run: hermes plugins
-  3. Confirm the plugin list includes hermes-lcm-ledger and the selected context engine is lcm.
-  4. Confirm the available skills include hermes-lcm-ledger.
+  3. Confirm the plugin list includes mnemonikon and the selected context engine is lcm.
+  4. Confirm the available skills include mnemonikon.
 EOF

@@ -8,7 +8,7 @@ from pathlib import Path
 RECALL_POLICY_PATH = (
     Path(__file__).resolve().parent
     / "skills"
-    / "hermes-lcm-ledger"
+    / "mnemonikon"
     / "references"
     / "recall-policy.md"
 )

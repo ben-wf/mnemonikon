@@ -1,6 +1,6 @@
 {
-  "name": "hermes-lcm-ledger",
-  "label": "LCM Ledger",
+  "name": "mnemonikon",
+  "label": "Mnemonikon",
   "api": "plugin_api.py",
   "tab": {
     "hidden": true

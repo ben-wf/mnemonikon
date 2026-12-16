@@ -85,7 +85,7 @@ class ArchiveStorage:
 
 @dataclass
 class _RecallContext:
-    """Request-local view consumed by Ledger's search and reference helpers."""
+    """Request-local view consumed by LCM's search and reference helpers."""
 
     _store: MessageStore
     _dag: SummaryDAG

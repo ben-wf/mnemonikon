@@ -204,7 +204,7 @@ def _ledger_settings() -> dict[str, Any]:
     else:
         profile = load_config_readonly() or {}
     entry = profile
-    for key in ("plugins", "entries", "hermes-lcm-ledger"):
+    for key in ("plugins", "entries", "mnemonikon"):
         entry = entry.get(key) if isinstance(entry, dict) else None
     if not isinstance(entry, dict):
         return {}

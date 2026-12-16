@@ -1,4 +1,4 @@
-"""Read-only settings for the connected profile's Ledger Desktop page."""
+"""Read-only settings for the connected profile's Mnemonikon Desktop page."""
 from pathlib import Path
 from runpy import run_path
 
@@ -20,7 +20,7 @@ def settings(request: Request, response: Response):
     _require_token(request)
     response.headers["Cache-Control"] = "no-store"
     resolved = effective_settings()
-    fields = plugin_settings_fields("hermes-lcm-ledger", ROOT)
+    fields = plugin_settings_fields("mnemonikon", ROOT)
     profile_paths = {
         "database_path": "lcm.db",
         "extraction_output_path": "lcm-extractions",

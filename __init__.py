@@ -464,12 +464,12 @@ def _register(ctx):
     # registration (explicit qualified loads) and the installer's ordinary
     # profile skill link (normal discovery). Older hosts simply lack this
     # capability and keep their existing schema-driven behavior.
-    skill_root = Path(__file__).resolve().parent / "skills" / "hermes-lcm-ledger"
+    skill_root = Path(__file__).resolve().parent / "skills" / "mnemonikon"
     register_skill = getattr(ctx, "register_skill", None)
     if callable(register_skill):
         try:
             register_skill(
-                "hermes-lcm-ledger",
+                "mnemonikon",
                 skill_root / "SKILL.md",
                 description=(
                     "Use, configure, diagnose, and recall exact evidence "
@@ -520,7 +520,7 @@ def _register(ctx):
                     return recall_policy
 
                 try:
-                    register_section("hermes-lcm-ledger.recall", render_policy,
+                    register_section("mnemonikon.recall", render_policy,
                                      position="after_memory", max_chars=len(recall_policy))
                 except Exception as exc:
                     logger.info("LCM uses turn guidance on this host: %s", exc)

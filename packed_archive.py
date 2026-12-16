@@ -67,7 +67,7 @@ def pack_messages(conn: sqlite3.Connection) -> None:
             raise ValueError("Archive already uses shared tool responses")
         version = conn.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
         if not version or int(version[0]) != 5:
-            raise ValueError("Open the archive with Ledger before converting its v5 schema")
+            raise ValueError("Open the archive with Mnemonikon before converting its v5 schema")
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='messages'"
         )}

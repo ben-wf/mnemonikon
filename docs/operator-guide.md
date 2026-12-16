@@ -10,12 +10,6 @@ This page holds the detailed install, activation, configuration, diagnostics, an
 
 ## Install
 
-Install the public fork into the active Hermes profile:
-
-```bash
-hermes plugins install ben-wf/hermes-lcm-ledger
-```
-
 To install the exact commit of a local checkout:
 
 ```bash
@@ -25,9 +19,9 @@ hermes plugins install "file://$(pwd -P)" --ref "$(git rev-parse HEAD)"
 For development, `./scripts/install.sh` links this checkout and its skill into
 the selected profile. Use just one installation method per profile.
 
-When switching from Hermes-LCM, stop all writers and take a consistent backup
+When replacing another LCM plugin, stop all writers and take a consistent backup
 of the profile database and its external payload directory. Replace
-`hermes-lcm` in `plugins.enabled` with `hermes-lcm-ledger`. Carry over any
+the previous plugin name in `plugins.enabled` with `mnemonikon`. Carry over any
 plugin-specific settings and update monitoring that checks the plugin name.
 Keep `context.engine: lcm`, the existing `lcm:` settings, database and payload
 paths. Enable only one LCM implementation in a profile. To roll back, stop
@@ -38,7 +32,7 @@ archive was damaged. Restoring an old snapshot discards later turns.
 
 The plugin has two names:
 
-- plugin manifest name: `hermes-lcm-ledger`
+- plugin manifest name: `mnemonikon`
 - runtime context engine name: `lcm`
 
 Both must be configured:
@@ -46,7 +40,7 @@ Both must be configured:
 ```yaml
 plugins:
   enabled:
-    - hermes-lcm-ledger
+    - mnemonikon
 
 context:
   engine: lcm
@@ -57,7 +51,7 @@ Restart Hermes after changing plugin or context-engine config.
 ## Update
 
 For a managed installation, install the next reviewed commit from the same
-Ledger checkout using `hermes plugins install` with `--ref` and `--force`.
+Mnemonikon checkout using `hermes plugins install` with `--ref` and `--force`.
 For a development link, update the linked checkout.
 
 Restart Hermes after updating.
@@ -104,21 +98,22 @@ hermes plugins
 
 Expected signals:
 
-- plugin list includes `hermes-lcm-ledger`
+- plugin list includes `mnemonikon`
 - selected context engine is `lcm`
-- tool list includes all 15 schemas: `lcm_grep`, `lcm_recall`,
+- the base tool list includes all 15 schemas: `lcm_grep`, `lcm_recall`,
   `lcm_query_state`, `lcm_compute`, `lcm_compile_evidence`,
   `lcm_evidence_pack`, `lcm_retrieve`, `lcm_recent`, `lcm_load_session`,
   `lcm_describe`, `lcm_expand`, `lcm_expand_query`, `lcm_status`, `lcm_inspect`,
   and `lcm_doctor`
-- ordinary skill discovery includes `hermes-lcm-ledger`; plugin-qualified explicit
-  loading is `hermes-lcm-ledger:hermes-lcm-ledger` on hosts that support plugin skills
+- full-profile sharing adds `mnemonikon_search` and `mnemonikon_fetch` for eligible sessions
+- ordinary skill discovery includes `mnemonikon`; plugin-qualified explicit
+  loading is `mnemonikon:mnemonikon` on hosts that support plugin skills
 
 Typical output:
 
 ```text
 Plugins (1):
-  ✓ hermes-lcm-ledger v1.1.4 (15 tools)
+  ✓ mnemonikon v1.1.4 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm
@@ -133,13 +128,13 @@ The product-owned recall policy is injected through the host's ephemeral
 `pre_llm_call` user-context seam only after an LCM engine is bound to the
 session. It does not modify the system prompt or activate when another context
 engine is serving the turn. Its canonical file and digest source is
-`skills/hermes-lcm-ledger/references/recall-policy.md`.
+`skills/mnemonikon/references/recall-policy.md`.
 
 ## Troubleshooting
 
 ### `hermes plugins` shows `lcm (not found)` but LCM tools exist
 
-If `plugins.enabled` contains `hermes-lcm-ledger`, `context.engine: lcm` is set, and
+If `plugins.enabled` contains `mnemonikon`, `context.engine: lcm` is set, and
 the runtime exposes LCM tools, LCM is loaded. The `lcm (not found)` line is a
 Hermes host discovery/status mismatch, not an LCM storage or compaction failure.
 
@@ -1073,7 +1068,7 @@ Safety and reconciliation behavior:
 
 ## Compact a Ledger archive
 
-Install Ledger 1.1 or later on every writer. Allow active turns to finish, then stop Hermes and every other process that can write the database. Use the database path reported by `lcm_status`. For a default profile, run this command from the plugin directory using Python 3.14.
+Use a version supporting compact archives on every writer. Allow active turns to finish, then stop Hermes and every other process that can write the database. Use the database path reported by `lcm_status`. For a default profile, run this command from the plugin directory using Python 3.14.
 
 ```sh
 python scripts/pack_archive.py ~/.hermes/lcm.db ~/.hermes/lcm-packed.db
@@ -1081,4 +1076,4 @@ python scripts/pack_archive.py ~/.hermes/lcm.db ~/.hermes/lcm-packed.db
 
 The converter reads a consistent SQLite snapshot and creates a separate, owner-only file. Allow space for a working copy, its transaction journal and the compact result. It checks every message and summary, SQLite structure and full-text postings before publishing the output. If writers continue during the copy, later changes belong to the original. Take a fresh copy with all writers stopped before switching.
 
-Set the profile's Ledger database path to the verified output, start Hermes and check the version and path in `lcm_status`. Keep the original database and its SQLite sidecars together for rollback. A 1.0 installation requires the original archive. Switching back after new turns have been written requires preserving the newer archive and accounting for those turns.
+Set the profile's LCM database path to the verified output, start Hermes and check the version and path in `lcm_status`. Keep the original database and its SQLite sidecars together for rollback. A 1.0 installation requires the original archive. Switching back after new turns have been written requires preserving the newer archive and accounting for those turns.

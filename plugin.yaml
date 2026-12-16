@@ -1,7 +1,7 @@
-name: hermes-lcm-ledger
+name: mnemonikon
 version: 1.1.4
 requires_hermes: ">=0.23.4,<1.1"
-description: "Lossless Context Management — LCM Ledger archives turns in local SQLite and retrieves raw messages after compaction"
+description: "Lossless Context Management — Mnemonikon archives turns in local SQLite and retrieves raw messages after compaction"
 author: "Benjamin Wittorf (fork), Stephen Schoettler and contributors (upstream)"
 config_schema:
   enable_slash_command:

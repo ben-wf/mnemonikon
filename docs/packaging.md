@@ -1,4 +1,4 @@
-# Installing LCM Ledger
+# Installing Mnemonikon
 
 Hermes loads the directory plugin through `plugin.yaml` and
 `register(ctx)` in the adjacent `__init__.py`. The metadata-only
@@ -6,12 +6,6 @@ Hermes loads the directory plugin through `plugin.yaml` and
 The core archive and full-text search use SQLite. Optional retrieval
 dependencies and the supported host range are documented in
 [the dependency contract](../dependency-contract.json).
-
-Install the public fork into the active Hermes profile:
-
-```bash
-hermes plugins install ben-wf/hermes-lcm-ledger
-```
 
 To install the exact commit of a local checkout:
 
@@ -22,9 +16,9 @@ hermes plugins install "file://$(pwd -P)" --ref "$(git rev-parse HEAD)"
 For development, `./scripts/install.sh` links this checkout and its skill into
 the selected profile. Use just one installation method per profile.
 
-When switching from Hermes-LCM, stop all writers and take a consistent backup
+When replacing another LCM plugin, stop all writers and take a consistent backup
 of the profile database and its external payload directory. Replace
-`hermes-lcm` in `plugins.enabled` with `hermes-lcm-ledger`. Carry over any
+the previous plugin name in `plugins.enabled` with `mnemonikon`. Carry over any
 plugin-specific settings and update monitoring that checks the plugin name.
 Keep `context.engine: lcm`, the existing `lcm:` settings, database and payload
 paths. Enable only one LCM implementation in a profile. To roll back, stop

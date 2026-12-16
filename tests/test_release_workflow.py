@@ -50,8 +50,8 @@ def test_release_identity_surfaces_are_synchronized():
     ).read_text(encoding="utf-8")
 
     assert f"version: {RELEASE_VERSION}" in manifest
-    assert f"hermes-lcm-ledger v{RELEASE_VERSION} (15 tools)" in readme
-    assert f"hermes-lcm-ledger v{RELEASE_VERSION} (15 tools)" in operator_guide
+    assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in readme
+    assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in operator_guide
     assert f"## v{RELEASE_VERSION} - " in changelog
     assert f"v{RELEASE_VERSION}, main, or commit SHA" in bug_report
 
@@ -105,7 +105,7 @@ def test_preanswer_guide_discloses_inherited_embedding_provider_behavior():
     assert "Pre-answer evidence alone remains provider-free." not in operator_guide
 
 
-def test_release_notes_identify_the_fork_and_archive():
+def test_inherited_release_notes_identify_the_fork_and_archive():
     notes = RELEASE_NOTES.read_text(encoding="utf-8")
 
     assert notes.startswith(f"# hermes-lcm-ledger v{RELEASE_VERSION}\n")

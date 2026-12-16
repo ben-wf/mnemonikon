@@ -29,7 +29,7 @@ def test_profile_settings_override_environment_and_track_sources(tmp_path, monke
     monkeypatch.setenv("LCM_FRESH_TAIL_COUNT", "53")
     monkeypatch.setenv("LCM_FTS_INTEGRITY_CHECK_INTERVAL_HOURS", "12")
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({
-        "plugins": {"entries": {"hermes-lcm-ledger": {
+        "plugins": {"entries": {"mnemonikon": {
             "config": {"fresh_tail_count": 17, "summary_model": "older"},
             "settings": {"fresh_tail_count": 9, "context_threshold": 0.42,
                          "rerank_enabled": False, "ignore_session_patterns": ["a,b", "cron-*"],
@@ -76,7 +76,7 @@ def test_effective_settings_follow_profile_sources_without_persisting(tmp_path, 
     monkeypatch.setenv("LCM_ROLLUP_BUILDS_PER_PASS", "invalid")
     path = tmp_path / "config.yaml"
     profile = {"compression": {"threshold": 0.75}, "auxiliary": {"compression": {"timeout": 180}},
-               "plugins": {"entries": {"hermes-lcm-ledger": {"settings": {"summary_model": "saved-model"}}}}}
+               "plugins": {"entries": {"mnemonikon": {"settings": {"summary_model": "saved-model"}}}}}
     path.write_text(yaml.safe_dump(profile))
     snapshot = path.read_bytes()
     values = config.effective_settings()

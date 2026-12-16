@@ -1,4 +1,4 @@
-# Tooling configuration for the hermes-lcm-ledger plugin.
+# Tooling configuration for the mnemonikon plugin.
 #
 # This file pins lint settings so `ruff` behaves identically locally and in
 # CI. It intentionally declares no [build-system]: the plugin is installed via
@@ -9,10 +9,10 @@
 # workspace member. uv rejects a [project] table without `version`, so the
 # whole `uv lock` fails and the plugin gets dropped from the environment.
 # Without a build backend the member is metadata-only (virtual): Hermes
-# rewrites `name` to a per-profile key, and Ledger tracks its release version here.
+# rewrites `name` to a per-profile key, and Mnemonikon tracks its release version here.
 
 [project]
-name = "hermes-lcm-ledger"
+name = "mnemonikon"
 version = "1.1.4"
 requires-python = ">=3.14,<3.15"
 dependencies = []

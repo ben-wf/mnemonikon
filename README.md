@@ -1,40 +1,28 @@
 # Mnemonikon
 
-Mnemonikon aims to give Hermes and Codex a shared, searchable memory on one
-Mac. Each host keeps its own active conversation. Both should be able to
-contribute messages and retrieve passages with links back to their sources.
+Mnemonikon gives Hermes and Codex a shared, searchable memory on one Mac.
+Each host keeps its own active conversation and compaction. The
+[local service](docs/local-service.md) stores conversation text in a private
+profile. The [local adapters](docs/local-adapters.md) can import Codex history,
+exchange new turns and fetch passages by source reference. Sharing requires
+explicit setup. See the [architecture](docs/mnemonikon.md).
 
-**Status** · A [local service and Python client](docs/local-service.md)
-can store and retrieve messages without a Hermes installation. The existing
-Hermes adapter uses the same storage layer and retains the
-plugin identity and archive format of
+## Mnemonikon for Hermes
+
+The plugin keeps the archive format of
 [LCM Ledger v1.1.4](https://github.com/ben-wf/hermes-lcm-ledger/commit/df1a1870ca88843b8bb4740f1b476c014a86124f).
-The [opt-in local adapters](docs/local-adapters.md) can import Codex history,
-exchange new text turns with Hermes and retrieve source-linked quotes.
-Private profiles can enable explicit search and fetch in Codex and Hermes.
-Existing Hermes archives stay separate.
-See the [local architecture and first milestone](docs/mnemonikon.md).
-
-The following guide describes the inherited Hermes plugin. Its installation
-commands install Ledger. There is no separate Mnemonikon release yet.
-
-## LCM Ledger for Hermes
-
-LCM Ledger is a maintained Hermes-LCM fork for reliable local conversation
-archives, with SQLite concurrency fixes for macOS/APFS and native Hermes
-plugin support. It runs in production on Apple Silicon. CI tests the plugin
-on macOS and Linux with Python 3.14.
+It supports the Hermes context engine on macOS and Linux with Python 3.14.
 
 ## Why this fork?
 
 When several Hermes agents start at once, each needs its own session state,
 but they all use the same archive. Opening a fresh set of SQLite connections
 and repeating schema checks for every agent caused lock contention on APFS.
-Ledger lets agent clones reuse the parent engine’s storage connections while
+Mnemonikon lets agent clones reuse the parent engine’s storage connections while
 keeping each agent’s session and ingest cursor separate. The changes
 originated in [upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589).
 
-Benjamin Wittorf maintains Ledger as a fork of
+Benjamin Wittorf maintains Mnemonikon as a fork of
 [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm), the lossless
 context engine by Stephen Schoettler and contributors. It keeps raw turns
 and large tool outputs available for retrieval after context compaction.
@@ -47,18 +35,18 @@ OpenClaw. For an interactive visualization of the LCM idea, see
 
 ## Quick start
 
-LCM Ledger runs on Hermes Agent 0.23.4 through the 1.0.x series with Python 3.14. If this profile already uses Hermes-LCM, follow the [migration steps](#switching-from-hermes-lcm) first.
+Mnemonikon runs on Hermes Agent 0.23.4 through the 1.0.x series with Python 3.14. If this profile already uses Hermes-LCM, follow the [migration steps](#switching-from-hermes-lcm) first.
 
-Install and enable the plugin from GitHub, then select its context engine in
-the same Hermes profile.
+From the repository root, install the reviewed local commit and enable
+the plugin in your Hermes profile.
 
 ```bash
-hermes plugins install ben-wf/hermes-lcm-ledger --enable
+hermes plugins install "file://$(pwd -P)" --ref "$(git rev-parse HEAD)" --enable
 hermes config set context.engine lcm
 ```
 
 Start a new Hermes CLI session. If you run the gateway, let active turns
-finish and run `hermes gateway restart`. Check that Ledger is enabled and
+finish and run `hermes gateway restart`. Check that Mnemonikon is enabled and
 the profile selects `lcm`.
 
 ```bash
@@ -67,10 +55,13 @@ hermes config get context.engine
 ```
 
 In the new session, ask Hermes to run `lcm_status`. Its runtime identity
-shows the plugin name, version and database path. The stable release is
-**hermes-lcm-ledger v1.1.4 (15 tools)**. [Release notes](.github/release-notes/v1.1.4.md) · [Ledger changelog](CHANGELOG.md)
+shows the plugin name, version and database path. The current build reports
+**mnemonikon v1.1.4 (15 tools)** with the base configuration. Full-profile
+sharing adds `mnemonikon_search` and `mnemonikon_fetch` for 17 tools in total.
+The version comes from the [base release](.github/release-notes/v1.1.4.md).
+Use the installed commit to identify a specific Mnemonikon build.
 
-### Compact an existing Ledger archive
+### Compact an existing LCM archive
 
 Version 1.1 serializes concurrent ingestion of the same session on both archive formats.
 For large archives, the optional compact format stores byte-identical tool responses of at least 256 bytes once. Every occurrence keeps its message ID and remains searchable and citable.
@@ -79,18 +70,10 @@ Use the [archive conversion and rollback procedure](docs/operator-guide.md#compa
 
 ### Updates
 
-The standard GitHub installation tracks the default branch. To update it,
-use the installed plugin name.
+From the local checkout, install the next reviewed commit.
 
 ```bash
-hermes plugins update hermes-lcm-ledger
-```
-
-If you installed with `--ref`, select the next commit explicitly. Replace
-`FULL_COMMIT_SHA` with its full 40-character Git SHA.
-
-```bash
-hermes plugins install ben-wf/hermes-lcm-ledger --force --ref FULL_COMMIT_SHA
+hermes plugins install "file://$(pwd -P)" --force --ref "$(git rev-parse HEAD)"
 ```
 
 Restart the CLI or gateway after updating.
@@ -99,7 +82,7 @@ Restart the CLI or gateway after updating.
 
 1. Finish active turns and stop the gateway and any CLI sessions using the archive.
 2. Back up `lcm.db`, any `lcm.db-wal` and `lcm.db-shm` files, and the external payload directory together while writers are stopped.
-3. Run `hermes plugins disable hermes-lcm`, then install Ledger with the Quick Start commands. Keep the existing `lcm:` settings, engine key and storage paths. Move any `plugins.entries.hermes-lcm` settings to `plugins.entries.hermes-lcm-ledger` and update monitoring that checks the plugin name.
+3. Disable the previous LCM plugin, then install Mnemonikon using the quick start. Preserve the `lcm:` settings, engine key and storage paths. Move the previous plugin settings to `plugins.entries.mnemonikon` and update monitoring to match the new plugin ID.
 4. Start Hermes again. Use `lcm_status` to check the database path and `lcm_expand` to retrieve a known archived message or external payload.
 
 For older upstream archives, see the [schema upgrade and rollback notes](docs/operator-guide.md#upgrade-from-v0200-or-v0210-rc2-to-v100-rc1).
@@ -134,7 +117,7 @@ host tools such as `session_search`, but the model's active context no longer
 contains the compacted turns verbatim or a structured drill-down path back to
 them.
 
-`hermes-lcm-ledger` instead:
+`mnemonikon` instead:
 
 1. **Persists messages** in a plugin-local SQLite store with FTS metadata.
 2. **Compacts older context** into depth-aware summary nodes.
@@ -194,7 +177,7 @@ built-in compression rewrites the active prompt. Built-in compression can still
 be lossy in the active context, but previous content may be recoverable later
 through host-level history tools such as `session_search`.
 
-`hermes-lcm-ledger` is different because recall is part of the active context engine:
+`mnemonikon` is different because recall is part of the active context engine:
 
 - plugin-local store and DAG built specifically for drill-down
 - current-session retrieval through LCM tools, not an auxiliary cross-session
@@ -232,14 +215,14 @@ outside the LCM database.
 
 ## Recall skill and policy
 
-LCM Ledger registers its bundled skill as
-`hermes-lcm-ledger:hermes-lcm-ledger`. It covers configuration, diagnostics,
-recall and session lifecycle. The [skill source](skills/hermes-lcm-ledger/SKILL.md)
+Mnemonikon registers its bundled skill as
+`mnemonikon:mnemonikon`. It covers configuration, diagnostics,
+recall and session lifecycle. The [skill source](skills/mnemonikon/SKILL.md)
 includes the detailed references.
 
-When Ledger serves a bound session, compatible Hermes hosts freeze its recall
+When Mnemonikon serves a bound session, compatible Hermes hosts freeze its recall
 policy into the session's system prompt. On older hosts or sessions resumed
-from an earlier prompt, Ledger supplies the guidance on a turn when the retained
+from an earlier prompt, Mnemonikon supplies the guidance on a turn when the retained
 history lacks a previous injection. Question-specific evidence still belongs
 to the current turn. The policy:
 
@@ -251,16 +234,16 @@ to the current turn. The policy:
 - does not force a tool call when the current context is already sufficient.
 
 The canonical bytes live in
-`skills/hermes-lcm-ledger/references/recall-policy.md`. Merely loading the plugin does
+`skills/mnemonikon/references/recall-policy.md`. Merely loading the plugin does
 not inject them when another context engine is serving the session. Older hosts
 without skill or hook registration keep their existing schema-driven behavior.
 
 ### Slash commands
 
-In Hermes Desktop, open **Settings → Plugins → LCM Ledger** and switch
+In Hermes Desktop, open **Settings → Plugins → Mnemonikon** and switch
 on **Enable /lcm commands** for a trusted operator profile. The switch defaults
 to off. Restart the CLI session or gateway to apply a change. Until a value
-is saved in the profile, Ledger uses `LCM_ENABLE_SLASH_COMMAND` if set.
+is saved in the profile, Mnemonikon uses `LCM_ENABLE_SLASH_COMMAND` if set.
 
 Available commands:
 
@@ -320,11 +303,11 @@ Most installs only need `plugins.enabled` and `context.engine: lcm`.
 
 ### Desktop settings
 
-Open **Settings → Plugins → LCM Ledger**. On the first install or upgrade,
-enable Ledger's **Desktop** component in **Capabilities → Plugins** if prompted.
+Open **Settings → Plugins → Mnemonikon**. On the first install or upgrade,
+enable Mnemonikon's **Desktop** component in **Capabilities → Plugins** if prompted.
 The page names the connected profile and shows each setting's resolved value
 and source. Use **Refresh** to reread the profile. Automatic archive paths
-appear in the empty path fields. For a focused Ledger chat on the same gateway
+appear in the empty path fields. For a focused Mnemonikon chat on the same gateway
 and profile, the page also shows the loaded numeric and boolean engine settings,
 including any model-specific context threshold. For text, lists and maps it
 reports whether the chat matches the gateway profile. Startup-only options and
@@ -332,7 +315,7 @@ sessions without a reachable live engine show profile values only.
 
 **Save changes** writes only the fields you edit, using Hermes' normal profile
 settings writer. Saved values take priority over their `LCM_*` variables.
-Remove a saved key from `plugins.entries.hermes-lcm-ledger.settings` to
+Remove a saved key from `plugins.entries.mnemonikon.settings` to
 inherit again. Restart the Hermes process serving the profile to load changes.
 Opening a new chat can reuse an engine already loaded by that process. The built-in **Agent
 settings** subpage remains available for manual overrides and shows manifest
@@ -428,7 +411,7 @@ unknown names, source, and placeholder format without exposing raw secret values
 
 ### Threshold ownership
 
-When `context.engine: lcm` is active, Ledger first uses a saved Desktop
+When `context.engine: lcm` is active, Mnemonikon first uses a saved Desktop
 `context_threshold`, then `LCM_CONTEXT_THRESHOLD`, then `lcm.context_threshold`
 or the enabled Hermes compression threshold. Hermes core `compression.threshold` belongs to the built-in
 compressor. Hermes core `compression.enabled` is still the global gate that
@@ -650,8 +633,8 @@ when those sources still belong to a previous session.
 
 ## OpenClaw/lossless-claw import
 
-`hermes-lcm-ledger` includes an opt-in operator script for backfilling OpenClaw history
-into the local hermes-lcm-ledger SQLite store. It supports two source shapes:
+`mnemonikon` includes an opt-in operator script for backfilling OpenClaw history
+into the local mnemonikon SQLite store. It supports two source shapes:
 
 1. **SQLite LCM database** (`--source-db`) for migrations from an existing
    lossless-claw/OpenClaw `lcm.db`.
@@ -732,7 +715,7 @@ manifest-based rollback. See the [operator guide](docs/operator-guide.md#histori
 
 ### `hermes plugins` shows `lcm (not found)` but LCM tools exist
 
-If `plugins.enabled` contains `hermes-lcm-ledger`, `context.engine: lcm` is set, and
+If `plugins.enabled` contains `mnemonikon`, `context.engine: lcm` is set, and
 the runtime exposes LCM tools, LCM is loaded. The `lcm (not found)` line is a
 Hermes host discovery/status mismatch, not an LCM storage or compaction failure.
 
@@ -752,7 +735,7 @@ store. It records raw messages, compacts old material into a summary DAG, and
 exposes retrieval tools that can drill back into exact stored sources.
 
 <p align="center">
-  <img src="docs/architecture.png" alt="hermes-lcm-ledger architecture" width="700">
+  <img src="docs/architecture.png" alt="mnemonikon architecture" width="700">
 </p>
 
 ## How it works

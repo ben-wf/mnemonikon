@@ -102,7 +102,7 @@ post-call ownership CAS remain authoritative independently of both timeouts.
 
 Choose `local-e5` if you want to run `intfloat/multilingual-e5-small` on your own machine. The worker loads the model for each request and exits afterwards. Automatic indexing shares one model load across up to 16 texts per request. It checks a short time budget between texts and finishes each text it starts. Interactive searches can acquire the same machine-wide lock between requests. It uses two CPU threads. Summary search ranks passages of up to 512 model tokens and returns the matching character range in the original summary.
 
-Ledger looks for the worker interpreter at `tools/lcm-e5/venv/bin/python` and the model directory at `cache/lcm-e5/model`, both relative to the Hermes profile. If you already have a compatible environment and model, create symbolic links at those Ledger paths pointing to your existing directories. This also applies when upgrading an existing Local E5 installation. Keeping the same provider, model and weights preserves compatibility with existing index entries.
+Mnemonikon looks for the worker interpreter at `tools/lcm-e5/venv/bin/python` and the model directory at `cache/lcm-e5/model`, both relative to the Hermes profile. If you already have a compatible environment and model, create symbolic links at those Mnemonikon paths pointing to your existing directories. This also applies when upgrading an existing Local E5 installation. Keeping the same provider, model and weights preserves compatibility with existing index entries.
 
 For example, to prepare a fresh installation on macOS or Linux:
 
@@ -228,7 +228,7 @@ waived for them. Dry runs (no `--apply`) never send anything and never require t
 
 ## Keep new archive text searchable automatically
 
-For Local E5, run `/lcm embed warmup`, turn on **Automatically index new archive text** in Ledger settings (or set `LCM_EMBEDDING_AUTO_INDEX=true`), and restart Hermes. Embeddings must also be enabled. Ledger records the archive position on first activation. It checks for new rows roughly once a minute while Hermes is running and catches up from its saved position after a restart.
+For Local E5, run `/lcm embed warmup`, turn on **Automatically index new archive text** in Mnemonikon settings (or set `LCM_EMBEDDING_AUTO_INDEX=true`), and restart Hermes. Embeddings must also be enabled. Mnemonikon records the archive position on first activation. It checks for new rows roughly once a minute while Hermes is running and catches up from its saved position after a restart.
 
 This option embeds the stored text of new messages from every role, including short replies and tool results, along with new leaf summaries. Long messages are windowed. Empty bodies have no text to embed. Attachments and external files are included only to the extent their text is stored in the message body. The text is processed by the local worker. Each archive has its own progress markers. A failed batch is retried and completed entries are reused. Existing history can be added separately with the backfill commands.
 

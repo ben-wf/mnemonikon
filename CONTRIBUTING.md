@@ -127,7 +127,7 @@ Packaging or install-flow changes should also verify the standalone user-plugin 
 export HERMES_HOME=/tmp/hermes-lcm-smoke
 mkdir -p "$HERMES_HOME/plugins"
 ./scripts/install.sh
-# then enable `hermes-lcm-ledger` in plugins.enabled and set context.engine: lcm
+# then enable `mnemonikon` in plugins.enabled and set context.engine: lcm
 hermes plugins
 ```
 

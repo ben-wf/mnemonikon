@@ -5,7 +5,7 @@ named `mnemonikon` under `~/GitHub`. Run them from `~/GitHub` with a
 recent Python 3 and the Codex CLI on PATH. The adapter was tested with
 CLI 0.178.0, fabricated histories and a temporary Codex home. The Hermes
 side requires this checkout as the active plugin in the chosen profile.
-A running Ledger installation is unaffected by editing this checkout.
+A separately installed plugin is unaffected by editing this checkout.
 
 ## Decide what to share
 
@@ -120,7 +120,7 @@ backfill to reconcile completed turns. No transcript path is opened.
 
 ## Project-scoped Hermes CLI
 
-The Hermes plugin still owns its Ledger database, local retrieval, DAG,
+The Hermes plugin still owns its LCM database, local retrieval, DAG,
 payloads, active session and optional indexer. Keep that database **separate**
 from the service. In a test Hermes profile, merge these settings for this
 plugin and replace the example path. The default is off.
@@ -128,7 +128,7 @@ plugin and replace the example path. The default is off.
 ```yaml
 plugins:
   entries:
-    hermes-lcm-ledger:
+    mnemonikon:
       settings:
         mnemonikon:
           share_cli: true
@@ -141,10 +141,10 @@ An optional `home` key under `mnemonikon` overrides `~/.mnemonikon`.
 Use a private local CLI profile. Gateway channels, side questions, stateless
 sessions, subagents identified by a parent, and turns lacking a matching
 foreground start are excluded. The pre-call hook appends scoped Codex
-quotes to normal Ledger guidance. The post-call hook verifies the question
-and answer against newly committed Ledger rows in the most recent 256
+quotes to normal LCM guidance. The post-call hook verifies the question
+and answer against newly committed LCM rows in the most recent 256
 messages. Missing, transformed or filtered text can be skipped. Native
-Ledger store IDs become the Hermes item IDs. Failed delivery leaves a
+LCM store IDs become the Hermes item IDs. Failed delivery leaves a
 private queue of verified row references for a later eligible turn.
 A permanent receipt conflict or invalid item is marked `blocked` for
 review so later turns can still be delivered. A restart or crash between the two hooks can leave a gap.
@@ -152,7 +152,7 @@ review so later turns can still be delivered. A restart or crash between the two
 With this configuration, only newly verified CLI turns are shared. This mode copies selected
 protected text into the service, which builds its own indexes. It does
 not migrate historical Hermes rows or reuse the original E5 vectors across
-databases. The native Hermes tools still operate on Ledger. No gateway
+databases. The native Hermes tools still operate on the native LCM archive. No gateway
 restart, plugin replacement, historical transfer or trust grant happens
 automatically. To stop sharing, disable the plugin setting, remove the
 two generated hooks and stop the watcher. Existing data remains on disk.
@@ -206,7 +206,7 @@ cwd = "/Users/example/GitHub"
 ```yaml
 plugins:
   entries:
-    hermes-lcm-ledger:
+    mnemonikon:
       settings:
         mnemonikon:
           share_cli: true

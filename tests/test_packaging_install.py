@@ -296,14 +296,14 @@ def test_install_script_creates_profile_aware_symlink_and_prints_activation_step
         text=True,
     )
 
-    target = hermes_home / "profiles" / "sandbox" / "plugins" / "hermes-lcm-ledger"
-    skill_target = hermes_home / "profiles" / "sandbox" / "skills" / "hermes-lcm-ledger"
+    target = hermes_home / "profiles" / "sandbox" / "plugins" / "mnemonikon"
+    skill_target = hermes_home / "profiles" / "sandbox" / "skills" / "mnemonikon"
     assert target.is_symlink()
     assert target.resolve() == repo_root.resolve()
     assert skill_target.is_symlink()
-    assert skill_target.resolve() == (repo_root / "skills" / "hermes-lcm-ledger").resolve()
+    assert skill_target.resolve() == (repo_root / "skills" / "mnemonikon").resolve()
     assert "plugins:" in result.stdout
-    assert "- hermes-lcm-ledger" in result.stdout
+    assert "- mnemonikon" in result.stdout
     assert "context:" in result.stdout
     assert "engine: lcm" in result.stdout
     assert "Discoverable skill:" in result.stdout
@@ -328,16 +328,16 @@ def test_install_script_is_idempotent_for_plugin_and_skill_links(tmp_path):
             text=True,
         )
 
-    assert (hermes_home / "plugins" / "hermes-lcm-ledger").resolve() == repo_root.resolve()
-    assert (hermes_home / "skills" / "hermes-lcm-ledger").resolve() == (
-        repo_root / "skills" / "hermes-lcm-ledger"
+    assert (hermes_home / "plugins" / "mnemonikon").resolve() == repo_root.resolve()
+    assert (hermes_home / "skills" / "mnemonikon").resolve() == (
+        repo_root / "skills" / "mnemonikon"
     ).resolve()
 
 
 def test_install_script_preflights_skill_conflict_before_creating_plugin_link(tmp_path):
     repo_root = Path(__file__).resolve().parent.parent
     hermes_home = tmp_path / "hermes-home"
-    skill_target = hermes_home / "skills" / "hermes-lcm-ledger"
+    skill_target = hermes_home / "skills" / "mnemonikon"
     skill_target.mkdir(parents=True)
     (skill_target / "SKILL.md").write_text("existing skill\n", encoding="utf-8")
 
@@ -355,18 +355,18 @@ def test_install_script_preflights_skill_conflict_before_creating_plugin_link(tm
 
     assert result.returncode != 0
     assert "Refusing to replace existing skill path" in result.stderr
-    assert not (hermes_home / "plugins" / "hermes-lcm-ledger").exists()
+    assert not (hermes_home / "plugins" / "mnemonikon").exists()
 
 
 def test_install_script_accepts_checkout_already_in_canonical_plugin_path(tmp_path):
     repo_root = Path(__file__).resolve().parent.parent
     hermes_home = tmp_path / "hermes-home"
-    checkout = hermes_home / "plugins" / "hermes-lcm-ledger"
+    checkout = hermes_home / "plugins" / "mnemonikon"
     (checkout / "scripts").mkdir(parents=True)
-    (checkout / "skills" / "hermes-lcm-ledger").mkdir(parents=True)
+    (checkout / "skills" / "mnemonikon").mkdir(parents=True)
     shutil.copy2(repo_root / "scripts" / "install.sh", checkout / "scripts" / "install.sh")
-    (checkout / "skills" / "hermes-lcm-ledger" / "SKILL.md").write_text(
-        "---\nname: hermes-lcm-ledger\ndescription: test\n---\n",
+    (checkout / "skills" / "mnemonikon" / "SKILL.md").write_text(
+        "---\nname: mnemonikon\ndescription: test\n---\n",
         encoding="utf-8",
     )
 
@@ -384,15 +384,15 @@ def test_install_script_accepts_checkout_already_in_canonical_plugin_path(tmp_pa
 
     assert result.returncode == 0, result.stderr
     assert checkout.is_dir()
-    skill_target = hermes_home / "skills" / "hermes-lcm-ledger"
+    skill_target = hermes_home / "skills" / "mnemonikon"
     assert skill_target.is_symlink()
-    assert skill_target.resolve() == (checkout / "skills" / "hermes-lcm-ledger").resolve()
+    assert skill_target.resolve() == (checkout / "skills" / "mnemonikon").resolve()
 
 
 def test_install_script_refuses_to_replace_existing_non_symlink_path(tmp_path):
     repo_root = Path(__file__).resolve().parent.parent
     hermes_home = tmp_path / "hermes-home"
-    target = hermes_home / "plugins" / "hermes-lcm-ledger"
+    target = hermes_home / "plugins" / "mnemonikon"
     target.mkdir(parents=True)
     (target / "README.txt").write_text("existing checkout", encoding="utf-8")
 
@@ -444,7 +444,7 @@ def test_plugin_entrypoint_registers_lcm_context_engine():
     assert engine.name == "lcm"
     identity = engine.get_status()["runtime_identity"]
     repo_root = Path(__file__).resolve().parent.parent
-    assert identity["plugin_name"] == "hermes-lcm-ledger"
+    assert identity["plugin_name"] == "mnemonikon"
     assert identity["plugin_version"] == "1.1.4"
     assert Path(identity["plugin_path"]) == repo_root
     assert identity["database_path_source"] in {"config.database_path", "hermes_home", "default_home"}
@@ -596,8 +596,8 @@ def test_plugin_entrypoint_registers_bundled_skill_and_active_lcm_recall_policy(
 
     assert len(registered_skills) == 1
     name, path, description = registered_skills[0]
-    assert name == "hermes-lcm-ledger"
-    skill_md = Path(module.__file__).resolve().parent / "skills" / "hermes-lcm-ledger" / "SKILL.md"
+    assert name == "mnemonikon"
+    skill_md = Path(module.__file__).resolve().parent / "skills" / "mnemonikon" / "SKILL.md"
     assert path == skill_md
     assert path.is_file()
     assert "recall" in description.lower()
@@ -639,7 +639,7 @@ def test_static_policy_and_legacy_replay(tmp_path, monkeypatch):
     ctx = Ctx()
     module.register(ctx)
     policy = module.get_recall_policy()
-    render = sections["hermes-lcm-ledger.recall"]
+    render = sections["mnemonikon.recall"]
     hook = hooks["pre_llm_call"]
     runtime = rpcs["session_settings"]
     try:

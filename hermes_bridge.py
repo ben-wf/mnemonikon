@@ -206,7 +206,7 @@ class HermesBridge:
                     break
                 row = self.store.get(sid)
                 if not row or _identity(row) != fingerprint:
-                    logger.warning("Mnemonikon skipped a stale Ledger reference")
+                    logger.warning("Mnemonikon skipped a stale Hermes reference")
                 else:
                     try:
                         self.client.request("ingest", source="hermes", thread_id=row["session_id"],

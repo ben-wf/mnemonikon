@@ -508,7 +508,7 @@ def _status_text(engine) -> str:
     lines = [
         "LCM status",
         f"engine: {status.get('engine', engine.name)}",
-        f"plugin_name: {runtime_identity.get('plugin_name', '(unknown)')}",
+        f"plugin_name: {runtime_identity.get('plugin_label') or runtime_identity.get('plugin_name', '(unknown)')}",
         f"plugin_version: {runtime_identity.get('plugin_version', '(unknown)')}",
         f"plugin_path: {runtime_identity.get('plugin_path', '(unknown)')}",
         f"module_path: {runtime_identity.get('module_path', '(unknown)')}",
@@ -1708,7 +1708,7 @@ def _doctor_text(engine) -> str:
     lines = [
         "LCM doctor",
         f"status: {doctor_status}",
-        f"plugin_name: {runtime_identity.get('plugin_name', '(unknown)')}",
+        f"plugin_name: {runtime_identity.get('plugin_label') or runtime_identity.get('plugin_name', '(unknown)')}",
         f"plugin_version: {runtime_identity.get('plugin_version', '(unknown)')}",
         f"plugin_path: {runtime_identity.get('plugin_path', '(unknown)')}",
         f"module_path: {runtime_identity.get('module_path', '(unknown)')}",

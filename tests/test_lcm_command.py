@@ -416,7 +416,7 @@ def test_lcm_status_reports_runtime_identity(engine):
     result = handle_lcm_command("status", engine)
     repo_root = Path(__file__).resolve().parent.parent
 
-    assert "plugin_name: mnemonikon" in result
+    assert "plugin_name: Mnemonikon" in result
     assert "plugin_version: 1.1.4" in result
     assert f"plugin_path: {repo_root}" in result
     assert "module_path:" in result
@@ -456,7 +456,7 @@ def test_lcm_doctor_reports_health_checks(engine):
     assert "sqlite_integrity: ok" in result
     assert "messages_fts: ok" in result
     assert "nodes_fts: ok" in result
-    assert "plugin_name: mnemonikon" in result
+    assert "plugin_name: Mnemonikon" in result
     assert "plugin_version: 1.1.4" in result
     assert f"plugin_path: {repo_root}" in result
     assert "plugin_git_commit:" in result

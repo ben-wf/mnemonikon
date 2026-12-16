@@ -1194,6 +1194,7 @@ def test_get_status_exposes_runtime_identity_for_loaded_plugin_tree(tmp_path):
 
     assert identity["engine"] == "lcm"
     assert identity["plugin_name"] == "mnemonikon"
+    assert identity["plugin_label"] == "Mnemonikon"
     assert identity["plugin_version"] == "1.1.4"
     assert Path(identity["plugin_path"]) == repo_root
     assert Path(identity["module_path"]).name == "engine.py"
@@ -1230,11 +1231,11 @@ def test_plugin_metadata_refreshes_when_manifest_changes(tmp_path, monkeypatch):
     try:
         manifest.write_text(updated, encoding="utf-8")
         refreshed = identity_mod._plugin_metadata()
-        assert refreshed == {"name": "mnemonikon", "version": "9.9.9-test"}
+        assert refreshed == {"name": "mnemonikon", "label": "Mnemonikon", "version": "9.9.9-test"}
 
         manifest.unlink()
         fallback = identity_mod._plugin_metadata()
-        assert fallback == {"name": "mnemonikon", "version": "9.9.9-test"}
+        assert fallback == {"name": "mnemonikon", "label": "Mnemonikon", "version": "9.9.9-test"}
     finally:
         manifest.write_text(original, encoding="utf-8")
         monkeypatch.setattr(identity_mod, "_PLUGIN_METADATA", None)

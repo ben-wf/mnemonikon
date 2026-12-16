@@ -40,7 +40,7 @@ def _plugin_metadata() -> dict[str, str]:
             if not sep:
                 continue
             key = key.strip()
-            if key in {"name", "version"}:
+            if not line[0].isspace() and key in {"name", "label", "version"}:
                 metadata[key] = _strip_metadata_scalar(raw_value)
         _PLUGIN_METADATA = metadata
         return dict(metadata)

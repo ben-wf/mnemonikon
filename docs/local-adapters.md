@@ -191,7 +191,7 @@ Keep unrelated users outside this environment.
    entire profile. Use absolute paths to Python and the checkout parent.
 
 ```toml
-[mcp_servers.mnemonikon]
+[mcp_servers.Mnemonikon]
 command = "/opt/homebrew/bin/python3"
 args = ["-BS", "-m", "mnemonikon.memory_tools", "--profile", "demo", "--full-profile"]
 cwd = "/Users/example/GitHub"

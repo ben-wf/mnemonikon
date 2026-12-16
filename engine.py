@@ -3863,6 +3863,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         identity: Dict[str, Any] = {
             "engine": self.name,
             "plugin_name": metadata.get("name", "mnemonikon"),
+            "plugin_label": metadata.get("label") or "Mnemonikon",
             "plugin_version": metadata.get("version", "unknown"),
             "plugin_path": str(_PLUGIN_ROOT),
             "module_path": str(Path(__file__).resolve()),

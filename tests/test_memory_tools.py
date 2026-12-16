@@ -54,7 +54,9 @@ def test_mcp_exchange_limits_methods_and_preserves_offsets():
     replies = list(map(json.loads, output.getvalue().splitlines()))
     assert "error" in replies[0] and len(replies) == 5
     assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
-    assert len(replies[2]["result"]["tools"]) == 2
+    info = replies[1]["result"]["serverInfo"]
+    assert info["name"] == info["title"] == "Mnemonikon"
+    assert [t["name"] for t in replies[2]["result"]["tools"]] == ["mnemonikon_search", "mnemonikon_fetch"]
     assert json.loads(replies[3]["result"]["content"][0]["text"])["next_offset"] == 6
     assert replies[4]["result"]["isError"]
     assert call_tool(client, "mnemonikon_search", {"query": "abc", "profile": "other"})["error"]

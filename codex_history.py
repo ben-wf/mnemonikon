@@ -36,7 +36,7 @@ class AppServer:
         )
         try:
             self.call("initialize", {
-                "clientInfo": {"name": "mnemonikon", "version": "0.1"},
+                "clientInfo": {"name": "mnemonikon", "title": "Mnemonikon", "version": "0.1"},
                 "capabilities": {"experimentalApi": False, "explicitGatewayOauth": True},
             })
             self._send({"method": "initialized", "params": {}})

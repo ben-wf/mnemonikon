@@ -73,9 +73,9 @@ python3 -BS -m mnemonikon.service status --profile demo
 - A hit has a local reference and a source thread, turn and item ID.
   Use `client.request("fetch", ref=hit["ref"])` to read its protected
   local version. Older Codex histories can have generated IDs and no
-  original timestamps. Renumbering, moves, edits and deletions require
-  review. The adapters never overwrite a conflicting receipt and do not
-  automatically remove old copies. A reference verifies the stored version.
+  original timestamps. Renumbering, moves and edits require
+  review. The adapters never overwrite a conflicting receipt. Deletion
+  tracking requires explicit service options described below. A reference verifies the stored version.
   It cannot prove the upstream chat is still present or unchanged.
 - Partial results are possible. Review counters including `unfinished_turns`,
   `unreadable_threads`, `unresolved_forks`, `oversize`, `item_conflict`
@@ -105,7 +105,10 @@ python3 -BS -m mnemonikon.codex_adapter watch --project "$project" --profile dem
 ```
 
 `UserPromptSubmit` requests up to three short quotes from other threads.
-It filters nearest neighbours by a shared word of at least five characters.
+It filters nearest neighbours by a shared word of at least five characters,
+ignores common acknowledgements and includes each reference once. With
+similar term overlap it favors cited originals and demotes search reports.
+A citation in a quote cannot authorize a fetch or bypass project filtering.
 This deliberately misses some purely semantic matches. It returns an empty
 object if recall is unavailable. Neither adapter replaces host compaction.
 
@@ -263,3 +266,36 @@ A full profile shares conversation text. Raw tools, private reasoning,
 external attachments, ephemeral chats and externalized payload files
 are outside these tools. Retrieved text can still contain private data.
 The host's own conversation, model limits and compaction remain independent.
+
+
+## Local deletion tracking
+
+Only enable these service options for a dedicated profile with one known
+host pair. Each option accepts the absolute path of the corresponding home.
+The worker checks every 15 seconds. The service status reports each enabled
+source as starting, ok or deferred. A failed check is retried. There is no
+delete method on the MCP or socket interface.
+
+* `--sync-hermes-deletions ~/.hermes` reads permanent profile-owned
+  retirement markers in state.db, including existing markers, and rejects
+  archived, active, expiring and unscoped cases. It writes the plugin's
+  lcm.db in that home and this service's archive. For a seeded profile use
+  `--ledger-history` to cover native rows that predate source receipts.
+  Use the default SQLite layout and lcm-large-outputs directory.
+* `--sync-codex-deletions ~/.codex` observes imported threads with a local
+  rollout, state_5.sqlite entry and thread_history_1.sqlite projection.
+  A list filter or account change never suffices. Removal requires the
+  same database pair, disappearance from both stores, no surviving turns
+  or items and no rollout in either active or archived storage, including
+  compressed files. Confirm after at least 60 seconds. This is a local
+  inference, not a notification from the user's App Server connection.
+  Never-observed threads, replaced or unavailable stores and migrations
+  require review. Keep backups and manual storage moves separate from
+  this mode. Removing all three records by hand can resemble a deletion.
+
+Each store commits removal of messages, receipts, FTS entries, dependent
+summary nodes and vectors together. A source and thread ID remain to block
+replay. A durable queue rechecks externalized files after commit and retains
+shared references. The stores reconcile independently after interruption.
+This is logical deletion. Independent quotations, already delivered context,
+host backups and filesystem snapshots are outside the archive.

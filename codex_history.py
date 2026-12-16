@@ -197,7 +197,7 @@ def publish(client, thread_id, project, entries, counts):
             # A control-heavy string can exceed the wire limit after JSON escaping.
             counts["invalid_request"] += 1
         except ServiceError as exc:
-            if str(exc) not in {"item_conflict", "stale_reference", "invalid_request"}:
+            if str(exc) not in {"item_conflict", "stale_reference", "invalid_request", "thread_deleted"}:
                 raise
             counts[str(exc)] += 1
         else:

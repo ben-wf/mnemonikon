@@ -79,8 +79,9 @@ ingest with the same identity and payload to resolve an uncertain commit.
 
 Ingestion commits the message and its native identity in the same SQLite
 transaction. Replaying a different project, role, timestamp or text under that identity
-returns `item_conflict`. Automatic edits, deletion propagation and branch
-reconciliation remain adapter work. References identify the archive and
+returns `item_conflict`. Optional [local deletion tracking](local-adapters.md#local-deletion-tracking)
+rejects replay with `thread_deleted`. Edits and branch reconciliation
+remain adapter work. References identify the archive and
 stored row version. Fetch rejects stale or foreign references. Offsets refer
 to Unicode characters in stored text after ingest protection.
 

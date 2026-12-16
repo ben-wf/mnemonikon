@@ -73,7 +73,7 @@ def _reconcile(db, server, client, projects, batch, counts):
                     outcome = Counter()
                     publish(client, tid, thread["cwd"], list(messages(turn)), outcome)
                     counts.update(outcome)
-                    if outcome["messages"] == outcome["inserted"] + outcome["existing"]:
+                    if outcome["messages"] == outcome["inserted"] + outcome["existing"] + outcome["thread_deleted"]:
                         db.execute("DELETE FROM pending WHERE thread=? AND turn=?", (tid, key))
                         counts["acknowledged"] += 1
                 if not wanted:

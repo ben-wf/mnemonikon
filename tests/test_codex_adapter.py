@@ -176,7 +176,7 @@ def test_failed_receipt_stays_pending(client, monkeypatch):
 def test_quoted_context_filtered_and_bounded(client, monkeypatch):
     def hit(text, **origin):
         data = dict(dict(source="codex", thread_id=OTHER, project=PROJECT, role="user"), **origin)
-        return dict(origin=data, content=text, offset=0, ref="ref")
+        return dict(origin=data, content=text, offset=0, ref=str(hash(text)))
 
     hits = [hit("Sandbank forbidden", project=None), hit("Sandbank forbidden", project="/elsewhere"),
             hit("Sandbank forbidden", thread_id=THREAD), hit("unrelated"), hit("Sandbank " + MARKER),

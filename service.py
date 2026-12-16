@@ -105,6 +105,8 @@ class ProfileService:
         self.items = ArchiveItems(core, ledger_history=ledger_history)
         self.profile = profile
         self.config = config
+        self.retention = {}
+        self.sync_status = {}
         self.serial = asyncio.Lock()
         self.pending = set()
         self.wake = asyncio.Event()
@@ -126,6 +128,8 @@ class ProfileService:
         result = {"profile": self.profile, "archive_id": self.items.archive_id,
                   "messages": messages, "fts_rows": indexed,
                   "embeddings": self.config.embedding_provider or "disabled"}
+        if self.retention:
+            result["deletion_sync"] = {name: self.sync_status.get(name, "starting") for name in self.retention}
         if self.config.embedding_auto_index:
             from .embedding_follow import follow_cursor
 
@@ -143,6 +147,28 @@ class ProfileService:
             result.update(pending_messages=pending, indexed_chunks=chunks,
                           messages_with_chunks=covered)
         return result
+
+    async def sync_deletions(self):
+        from .retention import reconcile
+
+        while not self.stop.is_set():
+            for source, home in self.retention.items():
+                try:
+                    removed = await asyncio.to_thread(
+                        reconcile, self.items.core.profile_dir, source, home,
+                        history=self.items.ledger_history,
+                    )
+                    self.sync_status[source] = "ok"
+                    if removed:
+                        print(f"{source}: retired {removed} archived rows", flush=True)
+                        self.wake.set()
+                except Exception as exc:
+                    self.sync_status[source] = "deferred"
+                    print(f"{source}: deletion sync deferred ({type(exc).__name__})", file=sys.stderr)
+            for _ in range(15):
+                if self.stop.is_set():
+                    return
+                await asyncio.sleep(1)
 
     async def index(self):
         from .embedding_follow import follow_once
@@ -180,7 +206,16 @@ class ProfileService:
                    "recall": self.items.recall, "fetch": self.items.fetch}.get(request["method"])
         if handler is None or not isinstance(request["params"], dict):
             raise ItemError("invalid_request")
-        return handler(**request["params"])
+        result = handler(**request["params"])
+        if (request["method"] == "ingest" and request["params"]["source"] == "codex"
+                and "codex" in self.retention and result["inserted"]):
+            from .retention import observe_ingest
+            try:
+                with self.items.store.write_transaction() as db:
+                    observe_ingest(db, self.retention["codex"], request["params"]["thread_id"])
+            except Exception:
+                self.sync_status["codex"] = "deferred"
+        return result
 
     async def handle(self, reader, writer):
         try:
@@ -217,6 +252,7 @@ class ProfileService:
 
     async def run(self, sock, shutdown):
         server = await asyncio.start_unix_server(self.accept, sock=sock, limit=MAX_BYTES)
+        sync = asyncio.create_task(self.sync_deletions()) if self.retention else None
         worker = asyncio.create_task(self.index()) if self.config.embedding_auto_index else None
         try:
             await shutdown.wait()
@@ -227,11 +263,13 @@ class ProfileService:
             if self.pending:
                 await asyncio.gather(*self.pending)
             await server.wait_closed()
+            if sync:
+                await sync
             if worker:
                 await worker
 
 
-async def serve(home, profile, e5_home=None, *, ledger_history=False):
+async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=None):
     loop = asyncio.get_running_loop()
     shutdown = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -253,19 +291,22 @@ async def serve(home, profile, e5_home=None, *, ledger_history=False):
                     core._config._local_e5_runtime = config._local_e5_runtime = runtime
                     core._config.embedding_query_timeout_s = 1.0
                 service = ProfileService(core, profile, config, ledger_history=ledger_history)
+                service.retention = retention or {}
                 await service.run(sock, shutdown)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
 
 
-def launch_agent(home, profile, e5_home=None, *, ledger_history=False):
+def launch_agent(home, profile, e5_home=None, *, ledger_history=False, retention=None):
     """Render a user LaunchAgent for this checkout, without installing it."""
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
         raise ServiceError("checkout_must_be_named_mnemonikon")
     args = [sys.executable, "-B", "-m", "mnemonikon.service", "serve",
             "--home", str(home), "--profile", profile]
+    for source, path in (retention or {}).items():
+        args += [f"--sync-{source}-deletions", str(path)]
     if ledger_history:
         args.append("--ledger-history")
     if e5_home:
@@ -285,17 +326,21 @@ def main():
     parser.add_argument("--ledger-history", action="store_true",
                         help="identify native rows in a migrated Ledger archive as Hermes history")
     parser.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
+    for source in ("hermes", "codex"):
+        parser.add_argument(f"--sync-{source}-deletions", type=Path, metavar="HOST_HOME")
     args = parser.parse_args()
+    retention = {source: path.expanduser().absolute() for source in ("hermes", "codex")
+                 if (path := getattr(args, f"sync_{source}_deletions"))}
     home = Path(args.home).expanduser().absolute()
     try:
         socket_path(home, args.profile)
         if args.command == "status":
             print(json.dumps(LocalClient(home, args.profile).request("status")))
         elif args.command == "launch-agent":
-            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, ledger_history=args.ledger_history))
+            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, ledger_history=args.ledger_history, retention=retention))
         else:
             os.umask(0o077)
-            asyncio.run(serve(home, args.profile, args.e5_home, ledger_history=args.ledger_history))
+            asyncio.run(serve(home, args.profile, args.e5_home, ledger_history=args.ledger_history, retention=retention))
     except ServiceError as exc:
         parser.exit(1, f"Mnemonikon: {exc}\n")
     except (OSError, ValueError) as exc:

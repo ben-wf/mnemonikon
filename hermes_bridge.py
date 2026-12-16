@@ -256,7 +256,7 @@ class HermesBridge:
                                             content=row["content"], timestamp=row["observed_at"])
                     except (ServiceError, ValueError) as exc:
                         reason = str(exc) if isinstance(exc, ServiceError) else "invalid_request"
-                        if reason not in {"item_conflict", "stale_reference", "invalid_request"}:
+                        if reason not in {"item_conflict", "stale_reference", "invalid_request", "thread_deleted"}:
                             raise
                         db.execute("UPDATE pending SET blocked=? WHERE store_id=? AND fingerprint=?",
                                    (reason, sid, fingerprint))

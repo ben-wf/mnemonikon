@@ -125,7 +125,7 @@ def reconcile(bridge, home, after):
             try:
                 status = _deliver(db, table, state, bridge.client, key)
             except ServiceError as exc:
-                if str(exc) not in {"item_conflict", "stale_reference", "invalid_request"}:
+                if str(exc) not in {"item_conflict", "stale_reference", "invalid_request", "thread_deleted"}:
                     raise
                 status = "blocked"
             if status == "blocked" or (status == "waiting" and now - since > 86400):

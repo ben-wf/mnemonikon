@@ -9,6 +9,7 @@ import uuid
 
 from .core import MemoryCore
 from .ingest_protection import protect_message_for_ingest
+from .retention import schema as retirement_schema
 from .store import _normalize_observed_at
 from .tokens import _fallback_token_estimate
 
@@ -42,6 +43,7 @@ class ArchiveItems:
         self.core = core
         self.store = core._storage.messages
         with self.store.write_transaction() as db:
+            retirement_schema(db)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS mnemonikon_items (
                     source TEXT NOT NULL, thread_id TEXT NOT NULL,
@@ -85,6 +87,9 @@ class ArchiveItems:
         # The receipt and the protected message must commit together, even
         # when the sender disconnects after the insert and retries on restart.
         with self.store.write_transaction() as db:
+            if db.execute("SELECT 1 FROM mnemonikon_retired WHERE source=? AND thread_id=?",
+                          (source, thread_id)).fetchone():
+                raise ItemError("thread_deleted")
             known = db.execute("""
                 SELECT store_id, input_hash, row_hash, project FROM mnemonikon_items
                 WHERE source=? AND thread_id=? AND turn_id=? AND item_id=?

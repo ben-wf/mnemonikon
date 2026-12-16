@@ -70,7 +70,8 @@ directory together at their existing paths. Reuse compatible E5 profiles,
 passage vectors and chunk vectors. A new home must never silently create an
 empty replacement archive for an existing profile.
 
-Keep standalone Hermes operation available. The optional CLI adapter currently copies selected turns into a separate
+Keep standalone Hermes operation available. The optional CLI adapter
+currently copies selected turns into a separate
 service profile. For a future single-archive migration, route writes
 through the service and prevent a second indexer from starting. A service
 outage must be visible. Avoid silently switching to a competing writer.

@@ -537,7 +537,7 @@ class SummaryDAG:
             rows = self._conn.execute(
                 """SELECT n.* FROM summary_nodes n
                    WHERE n.session_id = ? AND n.node_id NOT IN (
-                       SELECT ref.value FROM summary_nodes p, json_each(p.source_ids) ref
+                       SELECT ref.value FROM summary_nodes p, json_each(NULLIF(p.source_ids, '')) ref
                        WHERE p.session_id = ? AND p.source_type = 'nodes'
                          AND ref.type = 'integer'
                    )
@@ -647,7 +647,7 @@ class SummaryDAG:
                    WHERE n.session_id = ? AND n.depth = ?
                    AND n.node_id NOT IN (
                        SELECT json_each.value FROM summary_nodes p,
-                       json_each(p.source_ids)
+                       json_each(NULLIF(p.source_ids, ''))
                        WHERE p.session_id = ? AND p.depth > ? AND p.source_type = 'nodes'
                    )
                    ORDER BY n.created_at LIMIT ?""",
@@ -838,6 +838,8 @@ class SummaryDAG:
         these rows; this is the lineage link, used to let the source MESSAGES be
         retrieved and cited in their own right.
         """
+        # Legacy empty strings have no edges, matching _row_to_node. Keep
+        # nonempty malformed JSON visible as an error.
         if limit <= 0:
             return []
         with self._db_lock:
@@ -845,7 +847,7 @@ class SummaryDAG:
                 """
                 WITH RECURSIVE source_walk(source_type, source_id) AS (
                     SELECT n.source_type, CAST(j.value AS INTEGER)
-                    FROM summary_nodes n, json_each(n.source_ids) j
+                    FROM summary_nodes n, json_each(NULLIF(n.source_ids, '')) j
                     WHERE n.node_id = ?
 
                     UNION
@@ -855,7 +857,7 @@ class SummaryDAG:
                     JOIN source_walk walk
                       ON walk.source_type = 'nodes'
                      AND child.node_id = walk.source_id
-                    JOIN json_each(child.source_ids) j
+                    JOIN json_each(NULLIF(child.source_ids, '')) j
                 )
                 SELECT DISTINCT m.store_id
                 FROM source_walk walk
@@ -886,7 +888,7 @@ class SummaryDAG:
             f"""
             WITH RECURSIVE source_walk(source_type, source_id) AS (
                 SELECT n.source_type, CAST(j.value AS INTEGER)
-                FROM summary_nodes n, json_each(n.source_ids) j
+                FROM summary_nodes n, json_each(NULLIF(n.source_ids, '')) j
                 WHERE n.node_id = ?
 
                 UNION ALL
@@ -896,7 +898,7 @@ class SummaryDAG:
                 JOIN source_walk walk
                   ON walk.source_type = 'nodes'
                  AND child.node_id = walk.source_id
-                JOIN json_each(child.source_ids) j
+                JOIN json_each(NULLIF(child.source_ids, '')) j
             )
             SELECT 1
             FROM source_walk walk

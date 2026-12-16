@@ -110,7 +110,12 @@ class ProfileService:
         self.wake = asyncio.Event()
         self.stop = threading.Event()
         if config.embedding_auto_index:
+            from .service_vectors import PassageCache
+
             _prepare_index(core, config)
+            self.passages = PassageCache(core.db_path)
+            core._config._service_passages = self.passages
+            core._config.recall_query_timeout_s = 1.1
             self.wake.set()
 
     def status(self):
@@ -159,6 +164,11 @@ class ProfileService:
                 continue
             if more:
                 self.wake.set()
+            else:
+                try:
+                    await asyncio.to_thread(self.passages.refresh)
+                except Exception:
+                    print("Passage cache update deferred", file=sys.stderr)
 
     def dispatch(self, data):
         request = json.loads(data.decode("utf-8"))

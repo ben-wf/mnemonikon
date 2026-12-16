@@ -15,6 +15,7 @@ from .adaptive_retrieval import AdaptiveRetrievalRegistry
 from .assertion_store import AssertionStore
 from .config import DEFAULT_INTEGRITY_CHECK_INTERVAL_HOURS, LCMConfig
 from .dag import SummaryDAG
+from .db_bootstrap import foreground_integrity_checks
 from .lifecycle_state import LifecycleStateStore
 from .query_view_store import QueryViewStore
 from .rollup_builder import initialize_rollup_invalidation_outbox
@@ -113,10 +114,13 @@ class MemoryCore:
             settings, database_path=str(self.db_path),
             local_e5_home=settings.local_e5_home or str(self.profile_dir),
         )
-        self._storage = ArchiveStorage(
-            self.db_path, self._config, str(self.profile_dir),
-            integrity_interval_hours=DEFAULT_INTEGRITY_CHECK_INTERVAL_HOURS,
-        )
+        # FTS5's integrity command takes the SQLite writer lock. A detached
+        # scan can otherwise race subsequent schema and service startup writes.
+        with foreground_integrity_checks():
+            self._storage = ArchiveStorage(
+                self.db_path, self._config, str(self.profile_dir),
+                integrity_interval_hours=DEFAULT_INTEGRITY_CHECK_INTERVAL_HOURS,
+            )
         self._closed = False
 
     def __enter__(self) -> MemoryCore:
@@ -152,7 +156,8 @@ class MemoryCore:
         self._check_open()
         return self._storage.messages.get(store_id)
 
-    def recall(self, query: str, *, limit: int = 6, current_session_id: str = "") -> dict[str, Any]:
+    def recall(self, query: str, *, limit: int = 6, current_session_id: str = "",
+               verbatim_only: bool = False) -> dict[str, Any]:
         """Return the same citation-bearing results as Hermes, across this archive."""
         from .tools import lcm_recall
 
@@ -162,5 +167,6 @@ class MemoryCore:
             str(self.profile_dir), current_session_id,
         )
         return json.loads(lcm_recall(
-            {"query": query, "limit": limit, "detail": "answer_ready"}, engine=context,
+            {"query": query, "limit": limit, "detail": "answer_ready",
+             "include": "verbatim" if verbatim_only else "all"}, engine=context,
         ))

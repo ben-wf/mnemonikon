@@ -196,3 +196,43 @@ def test_invalid_source_cannot_alias_another_thread(tmp_path):
                     {"role": "user", "content": "not stored"},
                 ])
         assert archive.message(1) is None
+
+
+def test_standalone_due_fts_checks_finish_before_next_writer(tmp_path, monkeypatch):
+    from hermes_lcm import db_bootstrap as bootstrap
+
+    with MemoryCore(tmp_path) as memory:
+        store = memory._storage.messages
+        with store.write_transaction() as db:
+            db.execute("DELETE FROM metadata WHERE key LIKE 'fts_integrity_checked_at:%'")
+    checked = []
+    original = bootstrap.check_external_content_fts_integrity
+
+    def check(conn, spec):
+        checked.append(spec.table_name)
+        return original(conn, spec)
+
+    monkeypatch.setenv(bootstrap.BACKGROUND_INTEGRITY_ENV, "true")
+    monkeypatch.setattr(bootstrap, "check_external_content_fts_integrity", check)
+    monkeypatch.setattr(bootstrap, "_dispatch_background_integrity_scan",
+                        lambda *a, **k: pytest.fail("unexpected competing writer"))
+    with MemoryCore(tmp_path) as memory:
+        assert set(checked) == {"messages_fts", "nodes_fts"}
+        assert bootstrap._background_integrity_enabled()
+        memory.append(source="codex", thread_id="one", messages=[{"role": "user", "content": "ready"}])
+    with MemoryCore(tmp_path):
+        assert len(checked) == 2
+
+
+def test_standalone_does_not_rebuild_on_failed_deep_check(tmp_path, monkeypatch):
+    import sqlite3
+    from hermes_lcm import db_bootstrap as bootstrap
+
+    with MemoryCore(tmp_path) as memory:
+        with memory._storage.messages.write_transaction() as db:
+            db.execute("DELETE FROM metadata WHERE key LIKE 'fts_integrity_checked_at:%'")
+    monkeypatch.setenv(bootstrap.BACKGROUND_INTEGRITY_ENV, "true")
+    monkeypatch.setattr(bootstrap, "check_external_content_fts_integrity", lambda *a: {"status": "fail"})
+    with pytest.raises(sqlite3.DatabaseError, match="integrity check did not pass"):
+        MemoryCore(tmp_path)
+    assert bootstrap._background_integrity_enabled()

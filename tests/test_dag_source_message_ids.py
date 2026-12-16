@@ -59,3 +59,22 @@ def test_source_message_ids_walks_nested_nodes_to_message_leaves(tmp_path):
     finally:
         dag.close()
         messages.close()
+
+
+def test_legacy_empty_source_list_does_not_hide_sibling_evidence(tmp_path):
+    messages, dag = _stores(tmp_path)
+    try:
+        msg = _message(messages, 1)
+        empty = _node(dag, "messages", [], depth=0)
+        sibling = _node(dag, "messages", [msg], depth=0)
+        parent = _node(dag, "nodes", [empty, sibling], depth=1)
+        with dag._conn:
+            dag._conn.execute("UPDATE summary_nodes SET source_ids='' WHERE node_id=?", (empty,))
+        assert dag.get_node(empty).source_ids == []
+        assert dag.source_message_ids(empty, limit=10) == []
+        assert not dag._node_matches_source(empty, "cli")
+        assert dag.source_message_ids(parent, limit=10) == [msg]
+        assert dag._conn.execute("SELECT source_ids FROM summary_nodes WHERE node_id=?", (empty,)).fetchone()[0] == ""
+    finally:
+        dag.close()
+        messages.close()

@@ -137,7 +137,7 @@ def _load_source_lineage_staged(
                 SELECT parent.node_id, CAST(edge.value AS INTEGER)
                 FROM temp.lcm_lineage_current current
                 JOIN summary_nodes parent ON parent.node_id = current.node_id
-                JOIN json_each(parent.source_ids) edge
+                JOIN json_each(NULLIF(parent.source_ids, '')) edge
                 WHERE parent.source_type = 'nodes'
                 LIMIT ?
                 """,

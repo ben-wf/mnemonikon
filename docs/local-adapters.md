@@ -49,7 +49,7 @@ Start a separate [service](local-service.md) with the desired profile.
 For example, run this in another terminal from the same directory.
 
 ```sh
-python3 -BS -m mnemonikon.service serve --profile demo
+python3 -B -m mnemonikon.service serve --profile demo
 ```
 
 The following commands write the selected history and inspect coverage.

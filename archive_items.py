@@ -143,7 +143,7 @@ class ArchiveItems:
         _text(query, 4096)
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ItemError("invalid_request")
-        result = self.core.recall(query, limit=limit)
+        result = self.core.recall(query, limit=limit, verbatim_only=True)
         if "error" in result:
             raise ItemError("recall_failed")
         hits = []

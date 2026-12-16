@@ -316,6 +316,7 @@ class VectorStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         resolved_config = config or LCMConfig.from_env()
+        self._service_passages = getattr(resolved_config, "_service_passages", None)
         self.bounded_scan_rows = (
             resolved_config.embedding_bounded_scan_rows
             if bounded_scan_rows is None
@@ -1665,7 +1666,7 @@ class VectorStore:
                 SELECT t.id, sn.source_type, CAST(j.value AS INTEGER)
                 FROM {table} t
                 JOIN summary_nodes sn ON sn.node_id = CAST(t.id AS INTEGER)
-                JOIN json_each(sn.source_ids) j
+                JOIN json_each(NULLIF(sn.source_ids, '')) j
 
                 UNION ALL
 
@@ -1673,7 +1674,7 @@ class VectorStore:
                 FROM walk w
                 JOIN summary_nodes child
                   ON w.source_type = 'nodes' AND child.node_id = w.source_id
-                JOIN json_each(child.source_ids) j
+                JOIN json_each(NULLIF(child.source_ids, '')) j
                 LIMIT ?
             ), matched AS (
                 SELECT DISTINCT w.root_id
@@ -2844,6 +2845,12 @@ class VectorStore:
         dim = int(profile["dim"])
         dtype = str(profile["dtype"])
         query = self._normalized(query_vec, expected_dim=dim)
+        if (self._service_passages is not None and self._service_passages.path == self.db_path
+                and full_scan and since is None and until is None
+                and conversation_ids is None and source is None and scan_max_rows == 0 and scan_budget_s == 0):
+            cached = self._service_passages.search(profile, query, k)
+            if cached is not None:
+                return cached
         try:
             numpy = _load_numpy()
         except ImportError:

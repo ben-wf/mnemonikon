@@ -84,6 +84,22 @@ reconciliation remain adapter work. References identify the archive and
 stored row version. Fetch rejects stale or foreign references. Offsets refer
 to Unicode characters in stored text after ingest protection.
 
+## Existing archives and startup
+
+The standalone core finishes due FTS integrity checks before accepting
+writes. A large archive may take minutes to open. FTS5 needs the SQLite
+writer lock for this check. During a handover, stop the old owner and wait
+for its background checks and indexer to exit before opening the copy.
+Ledger's own automatic checks remain independent. Check SQLite, the FTS
+index, DAG links, payload references and both vector identities on the copy.
+Do not reset existing indexing cursors. A zero pending count covers the
+enrolled range and says nothing about text before enrollment.
+
+Service recall asks for original messages and passage vectors only.
+Generated summaries cannot displace the underlying quotations. The direct
+Python core and Hermes retain the option to search summaries. Empty legacy
+source lists yield no evidence. The reader does not invent or rewrite links.
+
 ## Local E5
 
 Full-text search works immediately. Without E5, recall reports the semantic
@@ -107,3 +123,16 @@ Subsequent runs resume the saved cursor. Ingestion wakes the background indexer.
 Status reports pending message rows, distinct messages with active chunks and
 the number of chunks. A partial batch can have published chunks ahead of its
 cursor. Confirm semantic coverage on the recall response for the query itself.
+
+For a large E5 archive, use a service Python environment with NumPy
+available. With NumPy, the service keeps up to 524,288 active 384-dimensional
+float32 passage vectors in memory (up to 768 MiB of vector data plus IDs,
+temporary buffers and the model). It loads the matrix after indexing catches
+up. A matching profile and data version are required for use. Pure appends
+extend the matrix. Replacements and deletions invalidate it. Filtered and
+explicitly bounded searches retain Ledger's ordinary scan path.
+
+The service budgets 1.1 seconds for hybrid recall, including the query
+embedding. During matrix warmup, without NumPy, or above the size limit,
+results can have bounded semantic coverage while full text is available.
+Use a normal Python invocation without `-S` to make installed NumPy visible.

@@ -1,0 +1,105 @@
+"""A profile-local, versioned cache for unfiltered E5 passage searches."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+import sqlite3
+
+from .vector_store import KNNResult, _load_numpy
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    identity: str
+    version: int
+    count: int
+    high: int
+    blocks: tuple
+
+
+class PassageCache:
+    """One refreshing indexer, immutable blocks for concurrent readers."""
+
+    def __init__(self, path):
+        self.path = path
+        self.snapshot = None
+
+    def refresh(self):
+        try:
+            np = _load_numpy()
+        except ImportError:
+            return
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            row = db.execute("""
+                SELECT identity_hash,data_version FROM lcm_embedding_profile
+                 WHERE task='chunk' AND active=1 AND archived_at IS NULL
+                   AND provider='local-e5' AND dim=384 AND dtype='float32' AND byteorder='little'
+                 ORDER BY registered_at DESC,identity_hash DESC LIMIT 1
+            """).fetchone()
+            if not row:
+                self.snapshot = None
+                return
+            identity, version = row
+            old = self.snapshot
+            if old and (identity, version) == (old.identity, old.version):
+                return
+            count = db.execute("""
+                SELECT count(*) FROM lcm_chunk_meta WHERE identity_hash=? AND archived=0
+            """, (identity,)).fetchone()[0]
+            # Limit resident float data to 768 MiB. Keep Ledger's bounded-memory
+            # path for larger profiles and cases without NumPy.
+            if not 0 < count <= 524288:
+                self.snapshot = None
+                return
+            # Every publication advances data_version. An insert also grows
+            # the active count by one. Replacements and deletions force reload.
+            append = (old and identity == old.identity and
+                      version - old.version == count - old.count > 0)
+            blocks = list(old.blocks) if append else []
+            loaded = old.count if append else 0
+            high = old.high if append else 0
+            if not append:
+                self.snapshot = old = None
+            rows = db.execute("""
+                SELECT v.rowid,v.chunk_id,v.vec FROM lcm_chunk_vectors v
+                 WHERE v.rowid>? AND v.identity_hash=? AND EXISTS (
+                    SELECT 1 FROM lcm_chunk_meta m WHERE m.identity_hash=v.identity_hash
+                      AND m.chunk_id=v.chunk_id AND m.archived=0)
+                 ORDER BY v.rowid
+            """, (high, identity))
+            while batch := rows.fetchmany(8192):
+                if any(len(r[2]) != 384 * 4 for r in batch) or loaded + len(batch) > count:
+                    self.snapshot = None
+                    return
+                ids = tuple(r[1] for r in batch)
+                matrix = np.frombuffer(b"".join(r[2] for r in batch), dtype="<f4").reshape(-1, 384)
+                if not np.isfinite(matrix).all():
+                    self.snapshot = None
+                    return
+                if blocks and len(blocks[-1][0]) + len(ids) <= 8192:
+                    prior_ids, prior = blocks.pop()
+                    ids = prior_ids + ids
+                    matrix = np.concatenate((prior, matrix))
+                blocks.append((ids, matrix))
+                loaded += len(batch)
+                high = batch[-1][0]
+            self.snapshot = _Snapshot(identity, version, count, high, tuple(blocks)) if loaded == count else None
+
+    def search(self, profile, query, k):
+        snapshot = self.snapshot
+        if not snapshot or (profile["identity_hash"], profile["data_version"]) != (
+            snapshot.identity, snapshot.version
+        ):
+            return None
+        np = _load_numpy()
+        q = np.asarray(query, dtype=np.float32)
+        # Blocks are in ascending rowid order. Stable ties prefer newer rows.
+        candidates = []
+        for ids, matrix in reversed(snapshot.blocks):
+            scores = matrix @ q
+            for i in np.argsort(-scores[::-1], kind="stable")[:k]:
+                candidates.append((ids[-1-i], float(scores[-1-i]), "chunk"))
+        candidates.sort(key=lambda hit: -hit[1])
+        return KNNResult(candidates[:k], coverage="full")

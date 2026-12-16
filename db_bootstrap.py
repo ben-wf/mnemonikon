@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Iterable, Sequence
 
 from .packed_archive import PACKED_VERSION, is_packed
@@ -2603,9 +2604,24 @@ _integrity_scan_lock = threading.Lock()
 _integrity_scan_threads: dict[tuple[str, str], threading.Thread] = {}
 
 
+_foreground_integrity = ContextVar("mnemonikon_foreground_integrity", default=False)
+
+
+@contextmanager
+def foreground_integrity_checks():
+    """Finish due FTS checks before a standalone owner accepts writes."""
+    token = _foreground_integrity.set(True)
+    try:
+        yield
+    finally:
+        _foreground_integrity.reset(token)
+
+
 def _background_integrity_enabled() -> bool:
     """Kill-switch: ``LCM_FTS_INTEGRITY_BACKGROUND=false`` restores the exact old
     synchronous integrity-check behavior on the startup path."""
+    if _foreground_integrity.get():
+        return False
     raw = os.environ.get(BACKGROUND_INTEGRITY_ENV)
     if raw is None:
         return True
@@ -2875,6 +2891,8 @@ def _fts_needs_rebuild(
         if _dispatch_background_integrity_scan(conn, spec, now=now):
             return False
     result = check_external_content_fts_integrity(conn, spec)
+    if throttle and _foreground_integrity.get() and result["status"] != "pass":
+        raise sqlite3.DatabaseError("Standalone FTS integrity check did not pass")
     if result["status"] == "pass":
         _record_integrity_checked(conn, spec, now=now)
         _clear_integrity_failed(conn, spec)

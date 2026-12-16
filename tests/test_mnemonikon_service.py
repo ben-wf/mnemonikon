@@ -280,3 +280,31 @@ def test_existing_profile_before_project_tracking(home):
             client.request("ingest", **ITEM, project="/tmp/other")
         new = client.request("ingest", **dict(ITEM, item_id="new"), project="/tmp/demo")
         assert client.request("fetch", ref=new["ref"])["origin"]["project"] == "/tmp/demo"
+
+
+def test_full_hermes_queue_recovers_after_service_start_without_new_prompt(home, tmp_path):
+    from hermes_lcm.desktop_follow import start
+    from hermes_lcm.hermes_bridge import HermesBridge
+    from hermes_lcm.local_client import pending_db
+
+    with MemoryCore(tmp_path) as memory:
+        store = memory._storage.messages
+        client = LocalClient(home)
+        bridge = HermesBridge(client, set(), store, cli=True, full=True)
+        ids = store.append_batch("session", [
+            {"role": "user", "content": "Wolkenbruch"},
+            {"role": "assistant", "content": "Fiktiver Test"}], source="cli")
+        with pytest.raises(OSError):
+            bridge.sync("first", [store.get(i) for i in ids], "cli")
+        stop = start(bridge, tmp_path, None)
+        try:
+            with running(home) as (_, live):
+                end = time.monotonic() + 12
+                while time.monotonic() < end and live.request("status")["messages"] < 2:
+                    time.sleep(.1)
+                assert live.request("status")["messages"] == 2
+                with pending_db(client, bridge.adapter) as q:
+                    assert not q.execute("SELECT 1 FROM pending").fetchone()
+                assert live.request("recall", query="Wolkenbruch")["hits"][0]["origin"]["turn_id"] == "first"
+        finally:
+            stop.set()

@@ -9,6 +9,7 @@ import time
 
 from .local_client import pending_db, ServiceError
 from .packed_archive import physical_messages
+from .reconciliation import Receipts, checkpoint
 from .shared_context import MARKER
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,9 @@ def reconcile(bridge, home, after):
                     raise
                 status = "blocked"
             if status == "blocked" or (status == "waiting" and now - since > 86400):
-                q.execute("UPDATE desktop_work SET blocked=1 WHERE key=?", (key,))
+                # A very late admission can recover on the next audit. Identity
+                # conflicts stay blocked until an operator reviews them.
+                q.execute("UPDATE desktop_work SET blocked=? WHERE key=?", (2 if status == "waiting" else 1, key))
                 logger.warning("Mnemonikon Desktop delivery requires review")
             elif status == "waiting":
                 q.execute("UPDATE desktop_work SET due=? WHERE key=?", (now+4, key))
@@ -138,20 +141,78 @@ def reconcile(bridge, home, after):
         return len(batch) == 512 or len(tasks) == 16
 
 
+def audit_desktop(bridge, home, after, receipts, cursor):
+    """Bound each page, revisiting late admissions and holes behind the live cursor."""
+    with (closing(_reader(bridge.store.db_path)) as db,
+          closing(_reader(Path(home) / "state.db")) as state,
+          pending_db(bridge.client, bridge.desktop_adapter) as q):
+        table = physical_messages(db)
+        batch = db.execute(f"""SELECT store_id FROM {table}
+            WHERE store_id>? AND source='desktop' AND role='user'
+            ORDER BY store_id LIMIT 128""", (max(after, cursor),)).fetchall()
+        for (key,) in batch:
+            waiting = q.execute("SELECT blocked FROM desktop_work WHERE key=?", (key,)).fetchone()
+            if waiting and waiting[0] != 2:
+                continue
+            try:
+                status = _deliver(db, table, state, receipts, key)
+                if waiting and status == "delivered":
+                    q.execute("DELETE FROM desktop_work WHERE key=? AND blocked=2", (key,))
+            except ServiceError as exc:
+                if str(exc) == "thread_deleted":
+                    continue
+                if str(exc) not in {"item_conflict", "stale_reference", "invalid_request"}:
+                    raise
+                q.execute("INSERT OR REPLACE INTO desktop_work VALUES(?,?,0,1)", (key, int(time.time())))
+                logger.warning("Mnemonikon Desktop history requires review")
+        if len(batch) == 128:
+            return batch[-1][0]
+        checkpoint(q)
+        return 0
+
+
 def start(bridge, home, after):
+    from .hermes_bridge import retry_approved
+
     stop = threading.Event()
 
     def run():
-        failed = False
+        failed = set()
+        check_at = cursor = 0
         while not stop.is_set():
+            more = False
+            if after is not None:
+                try:
+                    more = reconcile(bridge, home, after)
+                    failed.discard("desktop")
+                except Exception:
+                    if "desktop" not in failed:
+                        logger.warning("Mnemonikon Desktop reconciliation deferred")
+                    failed.add("desktop")
             try:
-                more = reconcile(bridge, home, after)
-                failed = False
+                retry_approved(bridge)
+                failed.discard("queue")
             except Exception:
-                if not failed:
-                    logger.warning("Mnemonikon Desktop reconciliation deferred")
-                failed, more = True, False
+                if "queue" not in failed:
+                    logger.warning("Mnemonikon pending delivery deferred")
+                failed.add("queue")
+            if time.monotonic() >= check_at and "desktop" not in failed:
+                try:
+                    receipts = Receipts(bridge.client, "hermes")
+                    if not cursor:
+                        retry_approved(bridge, receipts)
+                    if after is not None:
+                        cursor = audit_desktop(bridge, home, after, receipts, cursor)
+                    if not cursor:
+                        check_at = time.monotonic() + 300
+                        logger.info("Mnemonikon Hermes history check completed")
+                    failed.discard("audit")
+                except Exception:
+                    check_at = time.monotonic() + 60
+                    if "audit" not in failed:
+                        logger.warning("Mnemonikon Hermes history check deferred")
+                    failed.add("audit")
             stop.wait(.1 if more else 4)
 
-    threading.Thread(target=run, daemon=True, name="mnemonikon-desktop").start()
+    threading.Thread(target=run, daemon=True, name="mnemonikon-hermes").start()
     return stop

@@ -169,3 +169,77 @@ def test_desktop_requires_opt_in_and_native_context_on_every_operation(exchange,
     bridge.after(engine, dict(payload, side_question_token="unused-lease"))
     assert sent == ["user", "assistant"]
     assert not bridge.started
+
+
+def test_approved_retries_without_another_turn_and_repairs_missing_receipt(exchange, monkeypatch):
+    from hermes_lcm.hermes_bridge import retry_approved
+    from hermes_lcm.archive_items import ArchiveItems
+    from hermes_lcm.reconciliation import Receipts
+    from hermes_lcm.retention import purge
+
+    engine, old, payload = exchange
+    cfg = dict(home=str(old.client.home), profile="demo", full_profile=True, share_cli=True)
+    ctx = SimpleNamespace(get_config=lambda *a: cfg)
+    bridge = configured_bridge(ctx, engine)
+    append(engine, payload)  # unrelated rows, never approved
+    bridge.before(engine, payload, {})
+    ids = append(engine, payload)
+    bridge.after(engine, payload)
+    bridge = configured_bridge(ctx, engine)  # host restart
+    folder = bridge.client.home / "profiles" / "demo"
+    folder.mkdir(parents=True)
+    with MemoryCore(folder) as shared:
+        archive = ArchiveItems(shared)
+        sent = []
+
+        def send(method, **params):
+            sent.append(params["item_id"])
+            return archive.ingest(**params)
+
+        monkeypatch.setattr(bridge.client, "request", send)
+        retry_approved(bridge)
+        retry_approved(bridge, Receipts(bridge.client, "hermes"))
+        assert sent == [str(ids[0]), str(ids[2])]
+        with archive.store.write_transaction() as db:
+            db.execute("DELETE FROM mnemonikon_items WHERE store_id=1")
+            db.execute("DELETE FROM messages WHERE store_id=1")
+        retry_approved(bridge, Receipts(bridge.client, "hermes"))
+        assert sent[-1] == str(ids[0]) and len(sent) == 3
+        with archive.store.write_transaction() as db:
+            purge(db, "hermes", {"session"})
+        retry_approved(bridge, Receipts(bridge.client, "hermes"))
+        assert len(sent) == 3
+        with pending_db(bridge.client, bridge.adapter) as queue:
+            assert queue.execute("SELECT count(*) FROM approved").fetchone()[0] == 0
+
+
+def test_background_email_rechecks_current_allowlist(exchange, monkeypatch):
+    import sys
+    from hermes_lcm.hermes_bridge import retry_approved
+
+    engine, old, payload = exchange
+    cfg = dict(home=str(old.client.home), profile="demo", full_profile=True,
+               gateway_owners={"email": "hermes-allowlist"})
+    bridge = configured_bridge(SimpleNamespace(get_config=lambda *a: cfg), engine)
+    engine.current_session_platform = payload["platform"] = "email"
+    values = {"HERMES_SESSION_PLATFORM": "email", "HERMES_SESSION_ID": "session",
+              "HERMES_SESSION_USER_ID": "one@example.org", "HERMES_SESSION_CHAT_TYPE": "dm"}
+    scope = {"EMAIL_ALLOWED_USERS": "one@example.org"}
+    monkeypatch.setitem(sys.modules, "gateway", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
+        bound_session_env=lambda key: values.get(key, "")))
+    monkeypatch.setitem(sys.modules, "gateway.platforms", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "gateway.platforms._shared", SimpleNamespace(
+        get_scoped_secret=scope.get, decode_json_list_literal=lambda x: x))
+    bridge.before(engine, payload, {})
+    engine._store.append_batch("session", [
+        {"role": "user", "content": payload["user_message"]},
+        {"role": "assistant", "content": payload["assistant_response"]}], source="email")
+    bridge.after(engine, payload)
+    scope["EMAIL_ALLOWED_USERS"] = "different@example.org"
+    monkeypatch.setattr(bridge.client, "request", lambda *a, **k: pytest.fail("sender revoked"))
+    retry_approved(bridge)
+    with pending_db(bridge.client, bridge.adapter) as db:
+        assert db.execute("SELECT blocked FROM pending").fetchall() == [("owner_unverified",)] * 2
+        approvals = repr(db.execute("SELECT * FROM approved").fetchall())
+        assert "Sandbank" not in approvals and "example.org" not in approvals

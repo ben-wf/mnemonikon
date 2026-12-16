@@ -129,3 +129,48 @@ def test_async_desktop_policy_requires_native_mark(monkeypatch):
     assert _local_desktop()
     policy.config_json = "{}"
     assert not _local_desktop()
+
+
+def test_audit_recovers_late_proof_behind_cursor_and_skips_duplicate(tmp_path, desktop):
+    from hermes_lcm.desktop_follow import audit_desktop
+    from hermes_lcm.reconciliation import Receipts
+    from hermes_lcm.core import MemoryCore
+    from hermes_lcm.archive_items import ArchiveItems
+
+    bridge, _, state, sent = desktop
+    state.execute("UPDATE session_admissions SET status='terminal',outcome='failed'")
+    reconcile(bridge, tmp_path, 0)
+    state.execute("UPDATE session_admissions SET outcome='completed'")
+    reconcile(bridge, tmp_path, 0)
+    assert not sent
+    folder = bridge.client.home / "profiles" / "demo"
+    folder.mkdir(parents=True)
+    with MemoryCore(folder) as core:
+        archive = ArchiveItems(core)
+
+        def deliver(method, **params):
+            sent.append(params["item_id"])
+            return archive.ingest(**params)
+
+        bridge.client.request = deliver
+        for after in (1, 0, 0):
+            assert audit_desktop(bridge, tmp_path, after, Receipts(bridge.client, "hermes"), 0) == 0
+        assert sent == ["1", "4"]
+
+
+def test_very_late_admission_can_recover_but_conflict_stays_blocked(tmp_path, desktop):
+    from hermes_lcm.desktop_follow import audit_desktop
+    bridge, _, state, sent = desktop
+    state.execute("UPDATE session_admissions SET status='running'")
+    reconcile(bridge, tmp_path, 0)
+    with pending_db(bridge.client, bridge.desktop_adapter) as q:
+        q.execute("UPDATE desktop_work SET since=0,due=0")
+        reconcile(bridge, tmp_path, 0)
+        assert q.execute("SELECT blocked FROM desktop_work").fetchone()[0] == 2
+        state.execute("UPDATE session_admissions SET status='terminal',outcome='completed'")
+        audit_desktop(bridge, tmp_path, 0, bridge.client, 0)
+        assert len(sent) == 2
+        assert not q.execute("SELECT 1 FROM desktop_work").fetchone()
+        q.execute("INSERT INTO desktop_work VALUES(1,0,0,1)")
+        audit_desktop(bridge, tmp_path, 0, bridge.client, 0)
+        assert len(sent) == 2

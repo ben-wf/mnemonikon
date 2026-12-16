@@ -212,7 +212,7 @@ def _signature(entries):
     ).encode()).digest()
 
 
-def backfill(server, threads, client=None):
+def backfill(server, threads, client=None, *, acknowledged=None):
     """Parents first, so only a verified shared prefix is skipped in a fork."""
     counts = Counter(threads=len(threads), archived=sum(t["archived"] for t in threads.values()))
     parents = {t["fork"] for t in threads.values() if t["fork"]}
@@ -251,7 +251,12 @@ def backfill(server, threads, client=None):
                             counts["inherited_turns"] += 1
                             continue
                         prefix = []
-                    publish(client, tid, thread["cwd"], entries, counts)
+                    outcome = Counter()
+                    publish(client, tid, thread["cwd"], entries, outcome)
+                    counts.update(outcome)
+                    if (acknowledged and client is not None
+                            and outcome["messages"] == outcome["inserted"] + outcome["existing"]):
+                        acknowledged(tid, turn["id"], thread["cwd"])
             except HistoryError as exc:
                 if str(exc) not in {"request_rejected", "incomplete_turn", "invalid_cursor",
                                     "missing_turn_id", "missing_item_id"}:

@@ -252,6 +252,8 @@ def _queues(profile_dir, source, ids, native_rows=()):
                 tables = {r[0] for r in queue.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "pending" in tables:
                     queue.executemany("DELETE FROM pending WHERE store_id=?", native_rows)
+                if "approved" in tables:
+                    queue.executemany("DELETE FROM approved WHERE store_id=?", native_rows)
                 if "desktop_work" in tables:
                     queue.executemany("DELETE FROM desktop_work WHERE key=?", native_rows)
 

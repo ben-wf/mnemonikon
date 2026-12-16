@@ -101,7 +101,7 @@ and project selection. Use the same Codex account and CODEX_HOME as the
 client. Use `--codex /absolute/path/to/codex` if needed.
 
 ```sh
-python3 -BS -m mnemonikon.codex_adapter watch --project "$project" --profile demo
+python3 -BS -m mnemonikon.codex_adapter watch --project "$project" --profile demo --reconcile-every 300
 ```
 
 `UserPromptSubmit` requests up to three short quotes from other threads.
@@ -118,8 +118,22 @@ App Server. It acknowledges the signal only after complete delivery or a
 verified replay of the selected messages. Pending turns back off and pause
 after 12 attempts. `drain` retries one batch of up to 50 entries immediately,
 including paused entries. A missing hook event, mismatched session identity,
-disabled hook or unusually large input can leave a gap. Rerun a scoped
-backfill to reconcile completed turns. No transcript path is opened.
+disabled hook or unusually large input can leave a gap. For automatic repair pass
+`--reconcile-every 300` to `watch` or `watch-agent`. This grants ongoing
+backfill for the selected scope, including archived chats. Without the
+flag, only the event queue is drained. No transcript path is opened.
+
+The repair loop runs separately from five-second delivery. At startup and
+at least daily it compares completed messages with local receipts through
+the same active and archived App Server inventory used by backfill. Between
+full passes it checks for changed thread metadata, receipt sets, missing
+message rows and pending work including paused turns. The minimum interval
+is 60 seconds. Each interval starts after the last pass. Fork parents are
+included for prefix checks. Retired IDs cannot be republished. A missing
+thread alone never requests deletion. The service remains the only writer.
+The watcher prints aggregate `history_check` counters, including unresolved
+forks, unfinished turns, conflicts and paused signals. A deferred run retries
+within one minute. Use the same private profile and local account throughout.
 
 ## Project-scoped Hermes CLI
 
@@ -299,3 +313,24 @@ replay. A durable queue rechecks externalized files after commit and retains
 shared references. The stores reconcile independently after interruption.
 This is logical deletion. Independent quotations, already delivered context,
 host backups and filesystem snapshots are outside the archive.
+
+
+## Recovery in a full Hermes profile
+
+While the plugin runs, it drains previously verified CLI and gateway
+deliveries every four seconds, even without another conversation. The
+five-minute comparison uses a private `approved` table with row, turn
+and session identifiers, a fingerprint and, for dynamic email access,
+a sender digest. The sender must still be in the current explicit host
+allowlist. No chat text or email address is stored in this queue. Host
+deletion removes the approval. Unverified CLI or email history from before
+approval tracking, or turns missing the verification hooks entirely,
+cannot safely be reconstructed from a platform name alone.
+
+With `desktop_sync_after` set, the same periodic check also revisits
+eligible Desktop admissions above the migration boundary, including older
+rows behind the live cursor. Each page covers up to 128 user rows. The
+original local policy, timestamps, admission and final-answer checks apply.
+Conflicts stay blocked for review. Every queue with successful checks
+records the last pass in `history_check.completed_at` (Unix seconds).
+That timestamp does not certify unresolved or excluded messages.

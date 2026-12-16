@@ -54,21 +54,23 @@ def _digest(*values):
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 
-def _listed_email(user):
-    """Use the host profile's current explicit email senders. Never expand a wildcard."""
+def _email_keys():
+    """Recheck the active profile without persisting email addresses."""
     from gateway.platforms._shared import decode_json_list_literal, get_scoped_secret
 
-    if not user or not user.isascii() or user.count("@") != 1:
-        return False
     raw = decode_json_list_literal(get_scoped_secret("EMAIL_ALLOWED_USERS", ""))
     if isinstance(raw, str):
         if raw.lstrip().startswith("["):
-            return False
+            return set()
         raw = raw.split(",")
-    return isinstance(raw, list) and any(
-        isinstance(value, str) and value.isascii() and value.strip().lower() == user.lower()
-        for value in raw
-    )
+    if not isinstance(raw, list):
+        return set()
+    return {_digest(value.strip().lower()) for value in raw
+            if isinstance(value, str) and value.isascii() and value.count("@") == 1}
+
+
+def _listed_email(user):
+    return bool(user and user.isascii() and user.count("@") == 1 and _digest(user.lower()) in _email_keys())
 
 
 def _local_desktop():
@@ -228,38 +230,87 @@ class HermesBridge:
 
     def sync(self, turn, rows, platform):
         adapter = self.desktop_adapter if platform == "desktop" else self.adapter
+        owner = None
+        if platform == "email" and self.owners.get(platform) == "hermes-allowlist":
+            from gateway.session_context import bound_session_env
+            owner = _digest(bound_session_env("HERMES_SESSION_USER_ID").lower())
+            if owner not in _email_keys():
+                return
         with pending_db(self.client, adapter) as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS pending (
-                    store_id INTEGER PRIMARY KEY, turn TEXT, fingerprint TEXT, blocked TEXT
-                )
-            """)
+            _ensure_queue(db)
+            db.execute("BEGIN IMMEDIATE")
             for row in rows:
                 text = row["content"]
                 if (row["source"] == platform and isinstance(text, str) and text.strip()
                         and len(text) <= 200_000 and MARKER not in text):
-                    db.execute("INSERT OR IGNORE INTO pending(store_id,turn,fingerprint) VALUES (?,?,?)",
-                               (row["store_id"], turn, _identity(row)))
-            deadline = time.monotonic() + 1.5
-            for sid, turn_id, fingerprint in db.execute(
-                "SELECT store_id,turn,fingerprint FROM pending WHERE blocked IS NULL ORDER BY store_id LIMIT 16"
-            ).fetchall():
-                if time.monotonic() >= deadline:
-                    break
-                row = self.store.get(sid)
-                if not row or _identity(row) != fingerprint:
-                    logger.warning("Mnemonikon skipped a stale Hermes reference")
-                else:
-                    try:
-                        self.client.request("ingest", source="hermes", thread_id=row["session_id"],
-                                            turn_id=turn_id, item_id=str(sid), role=row["role"],
-                                            content=row["content"], timestamp=row["observed_at"])
-                    except (ServiceError, ValueError) as exc:
-                        reason = str(exc) if isinstance(exc, ServiceError) else "invalid_request"
-                        if reason not in {"item_conflict", "stale_reference", "invalid_request", "thread_deleted"}:
-                            raise
+                    key = (row["store_id"], turn, _identity(row))
+                    if (self.full or owner) and platform != "desktop":
+                        db.execute("INSERT OR IGNORE INTO approved VALUES(?,?,?,?,?)",
+                                   (*key, row["session_id"], owner))
+                    db.execute("INSERT OR IGNORE INTO pending(store_id,turn,fingerprint) VALUES (?,?,?)", key)
+            db.commit()
+            self.drain(db)
+
+    def drain(self, db):
+        deadline = time.monotonic() + 1.5
+        for sid, turn_id, fingerprint, owner in db.execute("""
+            SELECT p.store_id,p.turn,p.fingerprint,a.owner FROM pending p
+            LEFT JOIN approved a USING(store_id,turn,fingerprint)
+            WHERE p.blocked IS NULL ORDER BY p.store_id LIMIT 16
+        """).fetchall():
+            if time.monotonic() >= deadline:
+                break
+            row = self.store.get(sid)
+            if not row or _identity(row) != fingerprint:
+                logger.warning("Mnemonikon skipped a stale Hermes reference")
+                db.execute("DELETE FROM approved WHERE store_id=? AND fingerprint=?", (sid, fingerprint))
+            elif (row["source"] == "email" and self.owners.get("email") == "hermes-allowlist"
+                  and (not owner or owner not in _email_keys())):
+                db.execute("UPDATE pending SET blocked='owner_unverified' WHERE store_id=?", (sid,))
+                continue
+            else:
+                try:
+                    self.client.request("ingest", source="hermes", thread_id=row["session_id"],
+                                        turn_id=turn_id, item_id=str(sid), role=row["role"],
+                                        content=row["content"], timestamp=row["observed_at"])
+                except (ServiceError, ValueError) as exc:
+                    reason = str(exc) if isinstance(exc, ServiceError) else "invalid_request"
+                    if reason == "thread_deleted":
+                        db.execute("DELETE FROM approved WHERE store_id=?", (sid,))
+                    elif reason in {"item_conflict", "stale_reference", "invalid_request"}:
                         db.execute("UPDATE pending SET blocked=? WHERE store_id=? AND fingerprint=?",
                                    (reason, sid, fingerprint))
                         logger.warning("Mnemonikon delivery requires review (%s)", reason)
                         continue
-                db.execute("DELETE FROM pending WHERE store_id=? AND fingerprint=?", (sid, fingerprint))
+                    else:
+                        raise
+            db.execute("DELETE FROM pending WHERE store_id=? AND fingerprint=?", (sid, fingerprint))
+
+
+def _ensure_queue(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS pending (
+        store_id INTEGER PRIMARY KEY, turn TEXT, fingerprint TEXT, blocked TEXT)""")
+    # Only the foreground hook can create an approval. A platform label alone
+    # never authorizes background replay of a CLI, email or gateway message.
+    db.execute("""CREATE TABLE IF NOT EXISTS approved (
+        store_id INTEGER PRIMARY KEY, turn TEXT, fingerprint TEXT, session TEXT, owner TEXT)""")
+
+
+def retry_approved(bridge, receipts=None):
+    if not bridge.full or not (bridge.cli or bridge.owners):
+        return
+    with pending_db(bridge.client, bridge.adapter) as db:
+        _ensure_queue(db)
+        if receipts is not None:
+            for sid, turn, fingerprint, session in db.execute(
+                    "SELECT store_id,turn,fingerprint,session FROM approved"):
+                if session in receipts.retired:
+                    db.execute("DELETE FROM pending WHERE store_id=?", (sid,))
+                    db.execute("DELETE FROM approved WHERE store_id=?", (sid,))
+                elif (turn, str(sid)) not in receipts.threads.get(session, {}):
+                    db.execute("INSERT OR IGNORE INTO pending(store_id,turn,fingerprint) VALUES (?,?,?)",
+                               (sid, turn, fingerprint))
+        bridge.drain(db)
+        if receipts is not None:
+            from .reconciliation import checkpoint
+            checkpoint(db)

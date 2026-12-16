@@ -14,6 +14,7 @@ import shlex
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 import uuid
 
@@ -109,7 +110,70 @@ def drain(client, projects, executable, *, retry=False):
     return dict(counts)
 
 
-def render(client, projects, executable, *, agent):
+def audit(client, projects, executable, previous, now):
+    """Repair missed Stop events, including paused work, without blocking live delivery."""
+    from .reconciliation import Receipts, checkpoint
+
+    receipts = Receipts(client, "codex")
+    with queue(client) as db, AppServer(executable) as server:
+        threads = inventory(server, projects)
+        pending = {r[0] for r in db.execute("SELECT DISTINCT thread FROM pending")}
+        db.executemany("DELETE FROM pending WHERE thread=?", [(tid,) for tid in pending & receipts.retired])
+        current = {}
+        selected = {}
+        for tid, thread in threads.items():
+            if tid in receipts.retired:
+                continue
+            keys = receipts.threads.get(tid, {})
+            signature = (thread["updated"], thread["archived"], thread["cwd"], thread["fork"],
+                         hashlib.sha256(repr(sorted(keys.items())).encode()).digest())
+            old = previous.get(tid)
+            if (not old or old[0] != signature or tid in pending or not thread["updated"]
+                    or not 0 <= now - old[1] < 86400):
+                selected[tid] = thread
+                current[tid] = (signature, now)
+            else:
+                current[tid] = old
+        # A fork must prove its inherited prefix against the actual parent.
+        # Missing or retired parents stay unresolved, even if a child is active.
+        for tid in list(selected):
+            parent = threads[tid]["fork"]
+            while parent in current and parent not in selected:
+                selected[parent] = threads[parent]
+                parent = threads[parent]["fork"]
+
+        def acknowledge(tid, turn, cwd):
+            if tid in pending:
+                db.execute("DELETE FROM pending WHERE thread=? AND turn=? AND project_key=?",
+                           (tid, turn, _project_key(cwd)))
+
+        counts = backfill(server, selected, receipts, acknowledged=acknowledge)
+        counts["inventory"] = len(threads)
+        counts["retired"] = len(threads.keys() & receipts.retired)
+        counts["paused"] = db.execute("SELECT count(*) FROM pending WHERE attempts>=12").fetchone()[0]
+        if not any(counts.get(k) for k in ("unreadable_threads", "unresolved_forks", "oversize",
+                                         "invalid_request", "item_conflict", "stale_reference")):
+            checkpoint(db)
+            previous.clear()
+            previous.update(current)
+        return counts
+
+
+def _audit_loop(client, projects, executable, interval):
+    previous = {}
+    while True:
+        try:
+            result = audit(client, projects, executable, previous, time.monotonic())
+            delay = interval
+        except Exception as exc:
+            # Do not log prompts, identifiers, exception messages or response bodies.
+            result = {"deferred": type(exc).__name__}
+            delay = min(interval, 60)
+        print(json.dumps({"history_check": result, "at": int(time.time())}), flush=True)
+        time.sleep(delay)
+
+
+def render(client, projects, executable, *, agent, interval=0):
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
         raise ServiceError("checkout_must_be_named_mnemonikon")
@@ -121,6 +185,8 @@ def render(client, projects, executable, *, agent):
     else:
         args.append("--all-projects")
     if agent:
+        if interval:
+            args += ["--reconcile-every", str(interval)]
         binary = shutil.which(executable)
         if not binary:
             raise ServiceError("codex_not_found")
@@ -146,11 +212,15 @@ def run(args):
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         return hook(client, projects, json.loads(data)) if len(data) <= MAX_BYTES else {}
     if args.command in {"hooks", "watch-agent"}:
-        sys.stdout.buffer.write(render(client, projects, args.codex, agent=args.command == "watch-agent"))
+        sys.stdout.buffer.write(render(client, projects, args.codex, agent=args.command == "watch-agent",
+                                       interval=getattr(args, "reconcile_every", 0)))
         return
     if args.command == "drain":
         return drain(client, projects, args.codex, retry=True)
     if args.command == "watch":
+        if args.reconcile_every:
+            threading.Thread(target=_audit_loop, daemon=True, name="mnemonikon-codex-check",
+                             args=(client, projects, args.codex, args.reconcile_every)).start()
         previous = None
         while True:
             try:
@@ -183,7 +253,11 @@ def main():
     scope.add_argument("--all-projects", action="store_true")
     parser.add_argument("--apply", action="store_true", help="write the historical backfill")
     parser.add_argument("--scan-legacy", action="store_true", help="allow Codex metadata discovery and repair")
+    parser.add_argument("--reconcile-every", type=int, default=0, metavar="SECONDS",
+                        help="watch: check all eligible active and archived threads periodically")
     args = parser.parse_args()
+    if args.reconcile_every and (args.command not in ("watch", "watch-agent") or args.reconcile_every < 60):
+        parser.error("--reconcile-every requires watch or watch-agent and at least 60 seconds")
     if args.apply and args.command != "backfill":
         parser.error("--apply requires backfill")
     if args.scan_legacy and args.command not in {"inventory", "backfill"}:

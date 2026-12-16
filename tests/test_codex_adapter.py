@@ -217,3 +217,75 @@ def test_escaped_frame_too_large_does_not_abort_scan(client):
     server.history[THREAD] = [turn(text="\x01" * 190_000)]
     result = backfill(server, inventory(server, {PROJECT}), client)
     assert result["invalid_request"] == 2
+
+
+def test_periodic_repair_lost_hook_partial_paused_and_deleted(client, monkeypatch):
+    from hermes_lcm.retention import purge
+
+    server = FakeServer()
+    server.live = [thread(updatedAt=1), thread("private", cwd="/excluded")]
+    server.archived = [thread(OTHER, updatedAt=2, archived=True)]
+    server.history[OTHER] = [turn("missed"), dict(turn("running"), status="inProgress")]
+    monkeypatch.setattr(adapter, "AppServer", lambda _: server)
+    profile = client.home / "profiles" / client.path.stem
+    profile.mkdir(parents=True)
+    with MemoryCore(profile) as memory:
+        archive = ArchiveItems(memory)
+        archive.ingest(source="codex", thread_id=THREAD, project=PROJECT, **next(messages(turn())))
+        delivered = []
+
+        def send(method, **params):
+            assert method == "ingest"
+            delivered.append((params["thread_id"], params["turn_id"], params["role"]))
+            return archive.ingest(**params)
+
+        client.request = send
+        adapter.hook(client, {PROJECT}, EVENT)
+        with adapter.queue(client) as db:
+            db.execute("UPDATE pending SET attempts=12")
+        previous = {}
+        counts = adapter.audit(client, {PROJECT}, "mock", previous, 0)
+        assert counts["inserted"] == 3 and counts["existing"] == 1 and not counts["paused"]
+        assert delivered == [(THREAD, "first", "assistant"),
+                             (OTHER, "missed", "user"), (OTHER, "missed", "assistant")]
+        with adapter.queue(client) as db:
+            assert not db.execute("SELECT 1 FROM pending").fetchall()
+        adapter.audit(client, {PROJECT}, "mock", previous, 300)
+        assert adapter.audit(client, {PROJECT}, "mock", previous, 600)["threads"] == 0
+        # A hole with unchanged upstream timestamps still triggers a rescan.
+        with archive.store.write_transaction() as db:
+            sid, = db.execute("SELECT store_id FROM mnemonikon_items WHERE thread_id=? LIMIT 1", (OTHER,)).fetchone()
+            db.execute("DELETE FROM mnemonikon_items WHERE store_id=?", (sid,))
+            db.execute("DELETE FROM messages WHERE store_id=?", (sid,))
+        assert adapter.audit(client, {PROJECT}, "mock", previous, 900)["inserted"] == 1
+        with archive.store.write_transaction() as db:
+            purge(db, "codex", {OTHER})
+        counts = adapter.audit(client, {PROJECT}, "mock", previous, 100000)
+        assert counts["retired"] == 1 and len(delivered) == 4
+        assert not db.execute("SELECT 1 FROM mnemonikon_items WHERE thread_id=?", (OTHER,)).fetchall()
+
+
+def test_periodic_retry_after_disconnect_and_fork_prefix(client, monkeypatch):
+    server = FakeServer()
+    server.live += [thread(OTHER, forkedFromId=THREAD)]
+    server.history[OTHER] = [turn("inherited"), turn("child", "Abzweigung")]
+    monkeypatch.setattr(adapter, "AppServer", lambda _: server)
+    profile = client.home / "profiles" / client.path.stem
+    profile.mkdir(parents=True)
+    previous = {}
+    with MemoryCore(profile) as memory:
+        archive = ArchiveItems(memory)
+
+        def disconnected(method, **kwargs):
+            archive.ingest(**kwargs)
+            raise TimeoutError()
+
+        client.request = disconnected
+        with pytest.raises(TimeoutError):
+            adapter.audit(client, {PROJECT}, "mock", previous, 0)
+        assert not previous
+        client.request = lambda method, **kwargs: archive.ingest(**kwargs)
+        result = adapter.audit(client, {PROJECT}, "mock", previous, 300)
+        assert result["existing"] == 1 and result["inserted"] == 3
+        assert result["inherited_turns"] == 1
+        assert archive.store.connection.execute("SELECT count(*) FROM messages").fetchone()[0] == 4

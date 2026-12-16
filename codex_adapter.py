@@ -114,7 +114,7 @@ def audit(client, projects, executable, previous, now):
     """Repair missed Stop events, including paused work, without blocking live delivery."""
     from .reconciliation import Receipts, checkpoint
 
-    receipts = Receipts(client, "codex")
+    receipts = Receipts(client, "codex", all_projects=not projects)
     with queue(client) as db, AppServer(executable) as server:
         threads = inventory(server, projects)
         pending = {r[0] for r in db.execute("SELECT DISTINCT thread FROM pending")}
@@ -148,6 +148,8 @@ def audit(client, projects, executable, previous, now):
                            (tid, turn, _project_key(cwd)))
 
         counts = backfill(server, selected, receipts, acknowledged=acknowledge)
+        if receipts.original_projects:
+            counts["original_projects"] = receipts.original_projects
         counts["inventory"] = len(threads)
         counts["retired"] = len(threads.keys() & receipts.retired)
         counts["paused"] = db.execute("SELECT count(*) FROM pending WHERE attempts>=12").fetchone()[0]

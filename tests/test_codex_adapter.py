@@ -289,3 +289,30 @@ def test_periodic_retry_after_disconnect_and_fork_prefix(client, monkeypatch):
         assert result["existing"] == 1 and result["inserted"] == 3
         assert result["inherited_turns"] == 1
         assert archive.store.connection.execute("SELECT count(*) FROM messages").fetchone()[0] == 4
+
+
+def test_moved_thread_keeps_original_project_only_in_full_audit(client, monkeypatch):
+    server = FakeServer()
+    monkeypatch.setattr(adapter, "AppServer", lambda _: server)
+    profile = client.home / "profiles" / client.path.stem
+    profile.mkdir(parents=True)
+    with MemoryCore(profile) as memory:
+        archive = ArchiveItems(memory)
+        def send(method, **params):
+            try:
+                return archive.ingest(**params)
+            except ItemError as exc:
+                raise ServiceError(str(exc)) from exc
+
+        client.request = send
+        refs = [archive.ingest(source="codex", thread_id=THREAD, project=PROJECT, **m)["ref"]
+                for m in messages(turn())]
+        server.live = [thread(cwd="/moved")]
+        scoped = adapter.audit(client, {"/moved"}, "mock", {}, 0)
+        assert scoped["item_conflict"] == 2
+        server.history[THREAD].append(turn("new", "Woge"))
+        full = adapter.audit(client, set(), "mock", {}, 0)
+        assert full["original_projects"] == full["existing"] == 2 and full["inserted"] == 2
+        assert all(archive.fetch(ref=r)["origin"]["project"] == PROJECT for r in refs)
+        server.history[THREAD][0] = turn(text="edited")
+        assert adapter.audit(client, set(), "mock", {}, 0)["item_conflict"] == 2

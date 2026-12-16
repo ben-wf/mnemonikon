@@ -14,7 +14,9 @@ from .packed_archive import physical_messages
 class Receipts:
     """Short-lived metadata snapshot. Never hold an archive lock across IPC."""
 
-    def __init__(self, client, source):
+    def __init__(self, client, source, *, all_projects=False):
+        self.all_projects = all_projects
+        self.original_projects = 0
         self.client = client
         self.source = source
         self.threads = defaultdict(dict)
@@ -46,7 +48,14 @@ class Receipts:
             timestamp = message.get("timestamp")
             values = [message["role"], message["content"], float(timestamp) if timestamp else None]
             digest = hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
-            if known == (message.get("project"), digest):
+            project = message.get("project")
+            if known == (project, digest):
+                return {"inserted": False}
+            # A thread can move. Only the unrestricted audit may acknowledge
+            # identical historical input without rebinding its original project.
+            if (self.source == "codex" and self.all_projects and known[1] == digest
+                    and known[0] and project and known[0].startswith("/") and project.startswith("/")):
+                self.original_projects += 1
                 return {"inserted": False}
         # Concurrent delivery and retirement are resolved atomically in ArchiveItems.
         return self.client.request(method, **message)

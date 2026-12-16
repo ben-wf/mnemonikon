@@ -131,6 +131,11 @@ message rows and pending work including paused turns. The minimum interval
 is 60 seconds. Each interval starts after the last pass. Fork parents are
 included for prefix checks. Retired IDs cannot be republished. A missing
 thread alone never requests deletion. The service owns Codex writes.
+If a thread changes working directory, only the all-projects audit accepts
+an existing message with identical source IDs, role, original text digest
+and timestamp. It counts these messages in `original_projects` and leaves
+the original project and reference intact. A scoped audit or changed
+input still reports a conflict. New messages use the current directory.
 The watcher prints aggregate `history_check` counters, including unresolved
 forks, unfinished turns, conflicts and paused signals. A deferred run retries
 within one minute. Use the same private profile and local account throughout.

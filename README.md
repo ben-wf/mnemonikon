@@ -4,11 +4,12 @@ Mnemonikon aims to give Hermes and Codex a shared, searchable memory on one
 Mac. Each host keeps its own active conversation. Both should be able to
 contribute messages and retrieve passages with links back to their sources.
 
-**Status** · The in-process archive and recall API runs without a Hermes
-installation. The Hermes adapter uses the same storage layer and retains the
+**Status** · A [local service and Python client](docs/local-service.md)
+can store and retrieve messages without a Hermes installation. The existing
+Hermes adapter uses the same storage layer and retains the
 plugin identity and archive format of
 [LCM Ledger v1.1.4](https://github.com/ben-wf/hermes-lcm-ledger/commit/df1a1870ca88843b8bb4740f1b476c014a86124f).
-The shared service, Codex integration and historical indexing are planned.
+Connecting both hosts to the service and importing Codex history are planned.
 See the [local architecture and first milestone](docs/mnemonikon.md).
 
 The following guide describes the inherited Hermes plugin. Its installation

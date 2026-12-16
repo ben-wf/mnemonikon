@@ -19,7 +19,7 @@ _SOURCE_BATCH = 16
 _ENROLLMENT = "lcm_local_e5_since_"
 
 
-def enroll(path):
+def enroll(path, *, include_history=False):
     """Capture both frontiers in one transaction on first activation."""
     with closing(sqlite3.connect(path, timeout=5)) as db, db:
         if db.execute("SELECT 1 FROM metadata WHERE key=?", (_ENROLLMENT + "chunk",)).fetchone():
@@ -29,12 +29,23 @@ def enroll(path):
             ("chunk", "SELECT COALESCE(MAX(store_id),0) FROM messages"),
             ("summary", "SELECT COALESCE(MAX(node_id),0) FROM summary_nodes"),
         ):
+            if include_history:
+                query = "SELECT 0"
             db.execute(f"INSERT OR IGNORE INTO metadata(key,value) VALUES (?,({query}))",
                        (_ENROLLMENT + task,))
 
 
 def _profile(store, task):
     return store._current_chunk_profile() if task == "chunk" else store._current_profile()
+
+
+def follow_cursor(db, task, identity_hash):
+    """Last processed source row. A new task starts at its enrollment frontier."""
+    return int(db.execute(
+        "SELECT COALESCE((SELECT value FROM metadata WHERE key=?),"
+        "(SELECT value FROM metadata WHERE key=?))",
+        ("lcm_local_e5_cursor_" + identity_hash, _ENROLLMENT + task),
+    ).fetchone()[0])
 
 
 def _follow_batch(store, provider, task, stop):
@@ -46,10 +57,7 @@ def _follow_batch(store, provider, task, stop):
         raise ValueError(f"Run /lcm embed warmup for the configured {task} profile")
     identity = store._identity_from_profile(profile)
     key = "lcm_local_e5_cursor_" + identity.identity_hash
-    cursor = int(db.execute(
-        "SELECT COALESCE((SELECT value FROM metadata WHERE key=?),"
-        "(SELECT value FROM metadata WHERE key=?))", (key, _ENROLLMENT + task)
-    ).fetchone()[0])
+    cursor = follow_cursor(db, task, identity.identity_hash)
     visible = (" AND suppressed_at IS NULL" if task == "summary"
                and "suppressed_at" in store._table_columns("summary_nodes") else "")
     if task == "chunk":

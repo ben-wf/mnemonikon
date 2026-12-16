@@ -36,14 +36,15 @@ session only affects ranking. The caller must finish all operations before
 closing the archive. Keep independent access domains in separate profiles.
 
 Hermes still owns the active session, agent clones, model calls, compaction
-and hook registration. The following sections describe the planned service.
+and hook registration. The [local service](local-service.md) now supports
+separate clients. Host adapters and migration remain future work.
 
 ## Where the engine runs
 
-Run one per-user service independently of the Hermes and Codex sessions.
-On macOS a user LaunchAgent can manage its lifetime. Both adapters connect
+Run one per-user service per profile independently of Hermes and Codex.
+On macOS a user LaunchAgent can manage its lifetime. Clients connect
 through a Unix domain socket restricted to the current user. The service
-owns archive writes, indexing and recall for the profiles it manages.
+owns archive writes, optional local indexing and recall for its profile.
 Hermes retains its context engine and Codex retains its own compaction.
 
 | Location | Proposed use |
@@ -51,8 +52,8 @@ Hermes retains its context engine and Codex retains its own compaction.
 | Source checkout | Versioned code, tests and documentation |
 | `~/.mnemonikon/` | Private home, configurable for isolated tests |
 | `~/.mnemonikon/runtime/` | Installed engine and Python environment |
-| `~/.mnemonikon/run/` | Local socket and process lock |
-| `~/.mnemonikon/profiles/<profile>/` | Profile settings, sync progress and default archive for new profiles |
+| `~/.mnemonikon/run/` | One Unix socket per profile |
+| `~/.mnemonikon/profiles/<profile>/` | Private archive, source identities and process lock |
 | `~/.mnemonikon/cache/` | Rebuildable data, including models for fresh installations |
 
 Use owner-only permissions. Keep chat content out of logs. Local storage and

@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -1881,6 +1882,16 @@ class MessageStore:
         store's own methods so the ``_write_lock`` contract stays in one place.
         """
         return self._conn
+
+    @contextmanager
+    def write_transaction(self):
+        """Own one atomic archive operation including its related metadata."""
+        with self._write_lock:
+            if self._conn is None or self._conn.in_transaction:
+                raise sqlite3.ProgrammingError("Expected an idle open message store")
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield self._conn
 
     def commit(self) -> None:
         """Commit pending writes on the store connection.

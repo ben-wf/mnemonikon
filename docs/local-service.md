@@ -1,0 +1,100 @@
+# Local Mnemonikon service
+
+The service runs one writable archive per profile. Its Python client opens
+one local Unix socket per request. No server listens on TCP. Hermes still
+runs its own plugin, and no Codex hooks are installed.
+
+## Try it in isolation
+
+Run from the parent of the `mnemonikon` checkout with Python 3.14. For a
+throwaway profile, use a short path in a private directory. The following
+command stays in the foreground until Ctrl-C or SIGTERM.
+
+```sh
+python3 -B -m mnemonikon.service serve --home ~/.mnemonikon --profile demo
+```
+
+In a second terminal in the same directory, check the service.
+
+```sh
+python3 -B -m mnemonikon.service status --home ~/.mnemonikon --profile demo
+```
+
+The example below simulates two clients. The source labels are supplied by
+the caller. No actual conversation is read.
+
+```python
+from mnemonikon.local_client import LocalClient
+
+writer = LocalClient(profile="demo")
+reader = LocalClient(profile="demo")
+item = dict(source="codex", thread_id="one", turn_id="turn-1", item_id="user-1",
+            role="user", content="The project is called Solstice.")
+receipt = writer.request("ingest", **item)
+assert not writer.request("ingest", **item)["inserted"]
+result = reader.request("recall", query="Solstice")
+hit = result["hits"][0]
+assert receipt["ref"] == hit["ref"]
+original = reader.request("fetch", ref=hit["ref"])
+assert original["content"] == item["content"]
+```
+
+## Operating boundaries
+
+- Defaults are `~/.mnemonikon` and profile `default`. The process creates
+  `profiles/<profile>/lcm.db`, `profiles/<profile>/service.lock` and
+  `run/<profile>.sock` below the home directory. Private directories must be
+  owned by the current user and deny group and other access. A lock file
+  remains after shutdown. The kernel releases its lock on process exit.
+- Every process running as the same user with socket access can search
+  the whole profile. Separate profiles prevent accidental overlap. They do
+  not provide isolation against other processes running as that user.
+  The source label identifies provenance and grants no permissions.
+- Service profiles are separate from existing Hermes profiles. Keep the
+  service on its own archive until migration and exclusive ownership are
+  tested. Never link an active Hermes database into a service profile.
+- The service enables Ledger's built-in sensitive-pattern redaction on new
+  writes. This is best effort. Send only approved text. Retrieved content
+  may still be sent to a model by a client.
+- For macOS, `python3 -B -m mnemonikon.service launch-agent --profile demo`
+  prints a plist for the current Python executable and checkout. It installs
+  and starts nothing. Use the same options as for `serve`. Moving the checkout
+  or Python executable requires regenerating the plist.
+
+## Request contract
+
+Send one UTF-8 JSON object and a newline per connection. For example,
+`{"version":1,"method":"status","params":{}}`. The reply has version 1 and
+either `result` or `error`. Frames are limited to 1 MiB including the newline.
+The service accepts up to 32 pending clients. It serializes archive requests.
+A busy server may close a connection. After a transport error, retry an
+ingest with the same identity and payload to resolve an uncertain commit.
+
+| Method | Input and result |
+| --- | --- |
+| `status` | Archive ID, message count, FTS row count and embedding mode. FTS row count alone cannot prove index integrity. |
+| `ingest` | Source, thread, turn and item IDs, user or assistant role, up to 200,000 text characters and an optional original timestamp in Unix seconds or ISO 8601 with timezone. Returns a stable reference and an inserted flag. |
+| `recall` | Query and optional limit (1–20). Returns ranked excerpts, character offsets, origins, references, search arms and coverage. |
+| `fetch` | Reference, optional character offset and limit (1–16,000). Returns the stored text window, total character count and origin. |
+
+Ingestion commits the message and its native identity in the same SQLite
+transaction. Replaying a different role, timestamp or text under that identity
+returns `item_conflict`. Automatic edits, deletion propagation and branch
+reconciliation remain adapter work. References identify the archive and
+stored row version. Fetch rejects stale or foreign references. Offsets refer
+to Unicode characters in stored text after ingest protection.
+
+## Local E5
+
+Full-text search works immediately. Without E5, recall reports the semantic
+arms as disabled and may mark the result degraded. Pass `--e5-home PATH` to
+`serve` to use an existing local worker at `PATH/tools/lcm-e5/venv/bin/python`
+and model at `PATH/cache/lcm-e5/model`. Use a trusted worker directory.
+The service expects multilingual-e5-small with 384 dimensions. It does not
+download models. It rejects incompatible active profiles.
+
+On first enrollment the service includes existing messages in its own archive.
+Subsequent runs resume the saved cursor. Ingestion wakes the background indexer.
+Status reports pending message rows, distinct messages with active chunks and
+the number of chunks. A partial batch can have published chunks ahead of its
+cursor. Confirm semantic coverage on the recall response for the query itself.

@@ -1,0 +1,279 @@
+"""Per-user Mnemonikon service. Run with python -m mnemonikon.service serve."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from contextlib import closing, contextmanager
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import plistlib
+import signal
+import socket
+import stat
+import sys
+import threading
+
+from .archive_items import ArchiveItems, ItemError
+from .config import LCMConfig
+from .core import MemoryCore
+from .local_client import (
+    MAX_BYTES, VERSION, LocalClient, ServiceError, encode, private_directory, socket_path,
+)
+
+
+@contextmanager
+def _listener(home, profile):
+    path = socket_path(home, profile)
+    directory = home / "profiles" / profile
+    for folder in (home, path.parent, directory.parent, directory):
+        private_directory(folder, create=True)
+    # Keep the lock inode across restarts. A second process must never unlink
+    # a running server's socket, even during startup or shutdown.
+    fd = os.open(directory / "service.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ServiceError("profile_in_use") from None
+        if os.path.lexists(path):
+            previous = path.lstat()
+            if not stat.S_ISSOCK(previous.st_mode) or previous.st_uid != os.getuid():
+                raise ServiceError("unexpected_socket_path")
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(1)
+                if probe.connect_ex(str(path)) != errno.ECONNREFUSED:
+                    raise ServiceError("socket_in_use")
+            path.unlink()
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(path))
+            original = path.lstat()
+            try:
+                path.chmod(0o600)
+                yield directory, sock
+            finally:
+                try:
+                    if os.path.samestat(original, path.lstat()):
+                        path.unlink()
+                except FileNotFoundError:
+                    pass
+    finally:
+        os.close(fd)
+
+
+def _settings(e5_home):
+    config = LCMConfig(sensitive_patterns_enabled=True)
+    if e5_home:
+        from .embedding_provider import LocalE5Provider
+
+        config.local_e5_home = str(Path(e5_home).expanduser().absolute())
+        config.embeddings_enabled = config.embedding_auto_index = True
+        config.embedding_provider = "local-e5"
+        config.embedding_model = "intfloat/multilingual-e5-small"
+        provider = LocalE5Provider(config.embedding_model, 1, home=config.local_e5_home)
+        if not os.access(provider.python, os.X_OK) or not provider.model_dir.is_dir():
+            raise ServiceError("missing_local_e5")
+    return config
+
+
+def _prepare_index(core, config):
+    from .embedding_follow import enroll
+    from .embedding_provider import LocalE5Provider
+    from .vector_store import VectorStore
+
+    with closing(VectorStore(core.db_path, config=config)) as store:
+        store.ensure_chunk_schema()
+        profiles = {"summary": store._current_profile(), "chunk": store._current_chunk_profile()}
+        for active in profiles.values():
+            if active and (active["provider"], active["model_name"], active["dim"]) != (
+                config.embedding_provider, config.embedding_model, LocalE5Provider.dim,
+            ):
+                raise ServiceError("incompatible_embedding_profile")
+        for task, active in profiles.items():
+            if active is None:
+                store.register_profile(config.embedding_model, config.embedding_provider,
+                                       LocalE5Provider.dim, task=task)
+    # Opting in on a service profile should include its earlier full-text records.
+    enroll(core.db_path, include_history=True)
+
+
+class ProfileService:
+    def __init__(self, core: MemoryCore, profile: str, config: LCMConfig):
+        self.items = ArchiveItems(core)
+        self.profile = profile
+        self.config = config
+        self.serial = asyncio.Lock()
+        self.pending = set()
+        self.wake = asyncio.Event()
+        self.stop = threading.Event()
+        if config.embedding_auto_index:
+            _prepare_index(core, config)
+            self.wake.set()
+
+    def status(self):
+        db = self.items.store.connection
+        messages, indexed = db.execute("""
+            SELECT (SELECT COUNT(*) FROM messages), (SELECT COUNT(*) FROM messages_fts_docsize)
+        """).fetchone()
+        result = {"profile": self.profile, "archive_id": self.items.archive_id,
+                  "messages": messages, "fts_rows": indexed,
+                  "embeddings": self.config.embedding_provider or "disabled"}
+        if self.config.embedding_auto_index:
+            from .embedding_follow import follow_cursor
+
+            identity = db.execute("""
+                SELECT identity_hash FROM lcm_embedding_profile
+                WHERE task='chunk' AND active=1 AND archived_at IS NULL
+                ORDER BY registered_at DESC, identity_hash DESC LIMIT 1
+            """).fetchone()[0]
+            cursor = follow_cursor(db, "chunk", identity)
+            pending, chunks, covered = db.execute("""
+                SELECT (SELECT COUNT(*) FROM messages WHERE store_id > ?),
+                       COUNT(*), COUNT(DISTINCT store_id) FROM lcm_chunk_meta
+                WHERE identity_hash=? AND archived=0
+            """, (cursor, identity)).fetchone()
+            result.update(pending_messages=pending, indexed_chunks=chunks,
+                          messages_with_chunks=covered)
+        return result
+
+    async def index(self):
+        from .embedding_follow import follow_once
+
+        while not self.stop.is_set():
+            try:
+                await asyncio.wait_for(self.wake.wait(), timeout=60)
+            except asyncio.TimeoutError:
+                pass
+            self.wake.clear()
+            if self.stop.is_set():
+                break
+            try:
+                more = await asyncio.to_thread(
+                    follow_once, self.items.core.db_path, self.config, self.stop,
+                )
+            except Exception:
+                print("Index update deferred", file=sys.stderr)
+                continue
+            if more:
+                self.wake.set()
+
+    def dispatch(self, data):
+        request = json.loads(data.decode("utf-8"))
+        if not isinstance(request, dict) or set(request) != {"version", "method", "params"}:
+            raise ItemError("invalid_request")
+        if type(request["version"]) is not int or request["version"] != VERSION:
+            raise ItemError("version_mismatch")
+        handler = {"status": self.status, "ingest": self.items.ingest,
+                   "recall": self.items.recall, "fetch": self.items.fetch}.get(request["method"])
+        if handler is None or not isinstance(request["params"], dict):
+            raise ItemError("invalid_request")
+        return handler(**request["params"])
+
+    async def handle(self, reader, writer):
+        try:
+            data = await asyncio.wait_for(reader.readline(), timeout=5)
+            if not data.endswith(b"\n") or len(data) > MAX_BYTES:
+                raise ItemError("invalid_request")
+            async with self.serial:
+                result = await asyncio.to_thread(self.dispatch, data)
+            if self.config.embedding_auto_index and result.get("inserted"):
+                self.wake.set()
+            response = encode({"version": VERSION, "result": result})
+        except ItemError as exc:
+            response = encode({"version": VERSION, "error": str(exc)})
+        except (ValueError, TypeError, RecursionError, OverflowError, asyncio.TimeoutError):
+            response = encode({"version": VERSION, "error": "invalid_request"})
+        except Exception:
+            # Neither errors nor logs should repeat user text or local file paths.
+            response = encode({"version": VERSION, "error": "archive_error"})
+        try:
+            writer.write(response)
+            await asyncio.wait_for(writer.drain(), timeout=5)
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+
+    def accept(self, reader, writer):
+        if self.stop.is_set() or len(self.pending) >= 32:
+            writer.close()
+            return
+        task = asyncio.create_task(self.handle(reader, writer))
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+
+    async def run(self, sock, shutdown):
+        server = await asyncio.start_unix_server(self.accept, sock=sock, limit=MAX_BYTES)
+        worker = asyncio.create_task(self.index()) if self.config.embedding_auto_index else None
+        try:
+            await shutdown.wait()
+        finally:
+            self.stop.set()
+            self.wake.set()
+            server.close()
+            if self.pending:
+                await asyncio.gather(*self.pending)
+            await server.wait_closed()
+            if worker:
+                await worker
+
+
+async def serve(home, profile, e5_home=None):
+    loop = asyncio.get_running_loop()
+    shutdown = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, shutdown.set)
+    try:
+        config = _settings(e5_home)
+        with _listener(home, profile) as (directory, sock):
+            with MemoryCore(directory, config=config) as core:
+                await ProfileService(core, profile, config).run(sock, shutdown)
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+
+
+def launch_agent(home, profile, e5_home=None):
+    """Render a user LaunchAgent for this checkout, without installing it."""
+    package = Path(__file__).resolve().parent
+    if package.name != "mnemonikon":
+        raise ServiceError("checkout_must_be_named_mnemonikon")
+    args = [sys.executable, "-B", "-m", "mnemonikon.service", "serve",
+            "--home", str(home), "--profile", profile]
+    if e5_home:
+        args += ["--e5-home", str(Path(e5_home).expanduser().absolute())]
+    return plistlib.dumps({
+        "Label": f"local.mnemonikon.{profile}", "ProgramArguments": args,
+        "WorkingDirectory": str(package.parent), "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 15,
+    })
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["serve", "status", "launch-agent"])
+    parser.add_argument("--home", default="~/.mnemonikon")
+    parser.add_argument("--profile", default="default")
+    parser.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
+    args = parser.parse_args()
+    home = Path(args.home).expanduser().absolute()
+    try:
+        socket_path(home, args.profile)
+        if args.command == "status":
+            print(json.dumps(LocalClient(home, args.profile).request("status")))
+        elif args.command == "launch-agent":
+            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home))
+        else:
+            os.umask(0o077)
+            asyncio.run(serve(home, args.profile, args.e5_home))
+    except ServiceError as exc:
+        parser.exit(1, f"Mnemonikon: {exc}\n")
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"Mnemonikon: {type(exc).__name__} ({exc})\n")
+
+
+if __name__ == "__main__":
+    main()

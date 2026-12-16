@@ -176,3 +176,17 @@ def test_ingest_baseline_and_db_replacement_veto(tmp_path):
             new.executescript("CREATE TABLE threads(id,rollout_path); INSERT INTO threads VALUES('unrelated','')")
         assert not codex_deleted(db, tmp_path, 0)
         assert not codex_deleted(db, tmp_path, 120)
+
+
+def test_automatic_quote_tracks_a_late_match_and_restores_exact_offset():
+    body = "Vorspann " * 75 + "Flamingo-Kennwort Federweiß" + " Nachsatz" * 50
+    hit = dict(content=body, offset=37, ref="mn1:x:987654:y",
+               origin=dict(source="codex", thread_id="one", role="assistant"))
+    client = SimpleNamespace(request=lambda *args, **kwargs: {"hits": [hit, hit]})
+    for prompt in ("Wie lautete das Flamingo-Kennwort?", "Was war unser Testwort für den Flamingo?"):
+        result = recall_context(client, set(), prompt, codex_thread="two")
+        row, = [json.loads(line) for line in result.splitlines()[2:-1]]
+        start = row["offset"] - 37
+        assert start > 0 and body[start:start+480] == row["text"]
+        assert "Flamingo-Kennwort Federweiß" in row["text"]
+        assert not recall_context(client, set(), prompt, codex_thread="one")

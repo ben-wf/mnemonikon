@@ -15,6 +15,21 @@ def _terms(text):
     return set(re.findall(r"[^\W_]{5,}", text.casefold())) - _FILLER
 
 
+def _window(hit, terms):
+    """Quote a matching passage even when a short message was returned whole."""
+    body = hit["content"]
+    if len(body) <= 480:
+        return hit
+    matches = [m for m in re.finditer(r"[^\W_]{5,}", body) if m.group().casefold() in terms]
+    if not matches:
+        return hit
+    # Prefer the densest matching window. Preserve room for the rest of the
+    # sentence and record character positions in the original protected row.
+    starts = {max(0, min(m.start() - 120, len(body) - 480)) for m in matches}
+    start = max(starts, key=lambda i: (len(_terms(body[i:i+480]) & terms), -i))
+    return dict(hit, content=body[start:start+480], offset=hit["offset"] + start)
+
+
 def _rank(hit, terms, cited):
     text = hit["content"][:480]
     # A quoted archive number is a ranking hint, never permission to resolve
@@ -43,8 +58,11 @@ def recall_context(client, projects, prompt, *, codex_thread=None):
                 continue
         elif source != "hermes" or codex_thread is None:
             continue
+        if MARKER in hit["content"]:
+            continue
+        hit = _window(hit, terms)
         text = hit["content"][:480]
-        if MARKER in text or not terms.intersection(_terms(text)):
+        if not terms.intersection(_terms(text)):
             continue
         eligible.append(hit)
         cited.update(re.findall(r"(?<!\d)\d{6,19}(?!\d)", text))

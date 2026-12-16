@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import stat
+
+from .sqlite_util import _prepare_private_sqlite_file
 
 
 MAX_BYTES = 1024 * 1024
@@ -71,3 +75,17 @@ class LocalClient:
         if "error" in response:
             raise ServiceError(response["error"])
         return response["result"]
+
+
+@contextmanager
+def pending_db(client, adapter):
+    """One private retry queue per profile and host. Never store message bodies."""
+    if not re.fullmatch(r"[a-z0-9_-]+", adapter):
+        raise ValueError("Invalid adapter name")
+    private_directory(client.home, create=True)
+    directory = client.home / "pending"
+    private_directory(directory, create=True)
+    path = directory / (client.path.stem + "." + adapter + ".sqlite")
+    _prepare_private_sqlite_file(path)
+    with closing(sqlite3.connect(path, timeout=1, isolation_level=None)) as db:
+        yield db

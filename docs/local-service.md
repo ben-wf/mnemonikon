@@ -73,12 +73,12 @@ ingest with the same identity and payload to resolve an uncertain commit.
 | Method | Input and result |
 | --- | --- |
 | `status` | Archive ID, message count, FTS row count and embedding mode. FTS row count alone cannot prove index integrity. |
-| `ingest` | Source, thread, turn and item IDs, user or assistant role, up to 200,000 text characters and an optional original timestamp in Unix seconds or ISO 8601 with timezone. Returns a stable reference and an inserted flag. |
+| `ingest` | Source, thread, turn and item IDs, user or assistant role, up to 200,000 text characters with an optional project and original timestamp in Unix seconds or ISO 8601 with timezone. Returns a stable reference and an inserted flag. |
 | `recall` | Query and optional limit (1–20). Returns ranked excerpts, character offsets, origins, references, search arms and coverage. |
 | `fetch` | Reference, optional character offset and limit (1–16,000). Returns the stored text window, total character count and origin. |
 
 Ingestion commits the message and its native identity in the same SQLite
-transaction. Replaying a different role, timestamp or text under that identity
+transaction. Replaying a different project, role, timestamp or text under that identity
 returns `item_conflict`. Automatic edits, deletion propagation and branch
 reconciliation remain adapter work. References identify the archive and
 stored row version. Fetch rejects stale or foreign references. Offsets refer

@@ -50,6 +50,9 @@ class ArchiveItems:
                     PRIMARY KEY (source, thread_id, turn_id, item_id)
                 ) WITHOUT ROWID
             """)
+            columns = {r[1] for r in db.execute("PRAGMA table_info(mnemonikon_items)")}
+            if "project" not in columns:
+                db.execute("ALTER TABLE mnemonikon_items ADD COLUMN project TEXT")
             db.execute(
                 "INSERT OR IGNORE INTO metadata(key,value) VALUES ('mnemonikon_archive_id',?)",
                 (uuid.uuid4().hex,),
@@ -66,8 +69,10 @@ class ArchiveItems:
     def _reference(self, row):
         return f"mn1:{self.archive_id}:{row['store_id']}:{self._row_hash(row)}"
 
-    def ingest(self, *, source, thread_id, turn_id, item_id, role, content, timestamp=None):
+    def ingest(self, *, source, thread_id, turn_id, item_id, role, content, timestamp=None, project=None):
         key = tuple(map(_identity, (source, thread_id, turn_id, item_id)))
+        if project is not None:
+            _text(project, 4096)
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", source) or role not in ("user", "assistant"):
             raise ItemError("invalid_request")
         _text(content, 200_000)
@@ -80,11 +85,11 @@ class ArchiveItems:
         # when the sender disconnects after the insert and retries on restart.
         with self.store.write_transaction() as db:
             known = db.execute("""
-                SELECT store_id, input_hash, row_hash FROM mnemonikon_items
+                SELECT store_id, input_hash, row_hash, project FROM mnemonikon_items
                 WHERE source=? AND thread_id=? AND turn_id=? AND item_id=?
             """, key).fetchone()
             if known:
-                if known[1] != fingerprint:
+                if known[1] != fingerprint or known[3] != project:
                     raise ItemError("item_conflict")
                 row = self.store.get(known[0])
                 if not row or self._row_hash(row) != known[2]:
@@ -100,14 +105,14 @@ class ArchiveItems:
                 row = self.store.get(store_id)
                 db.execute("""
                     INSERT INTO mnemonikon_items
-                    (source,thread_id,turn_id,item_id,store_id,input_hash,row_hash)
-                    VALUES (?,?,?,?,?,?,?)
-                """, (*key, store_id, fingerprint, self._row_hash(row)))
+                    (source,thread_id,turn_id,item_id,store_id,input_hash,row_hash,project)
+                    VALUES (?,?,?,?,?,?,?,?)
+                """, (*key, store_id, fingerprint, self._row_hash(row), project))
             return {"ref": self._reference(row), "inserted": known is None}
 
     def _origin(self, row):
         record = self.store.connection.execute("""
-            SELECT thread_id,turn_id,item_id,row_hash FROM mnemonikon_items WHERE store_id=?
+            SELECT thread_id,turn_id,item_id,row_hash,project FROM mnemonikon_items WHERE store_id=?
         """, (row["store_id"],)).fetchone()
         origin = {"source": row["source"], "session_id": row["session_id"],
                   "observed_at": row["observed_at"], "role": row["role"]}
@@ -115,6 +120,8 @@ class ArchiveItems:
             if record[3] != self._row_hash(row):
                 raise ItemError("stale_reference")
             origin.update(thread_id=record[0], turn_id=record[1], item_id=record[2])
+            if record[4] is not None:
+                origin["project"] = record[4]
         return origin
 
     def fetch(self, *, ref, offset=0, limit=4000):

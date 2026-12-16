@@ -1,0 +1,158 @@
+# Local Codex and Hermes exchange
+
+These adapters are opt-in. The scripts below assume a trusted checkout
+named `mnemonikon` under `~/GitHub`. Run them from `~/GitHub` with a
+recent Python 3 and the Codex CLI on PATH. The adapter was tested with
+CLI 0.178.0, fabricated histories and a temporary Codex home. The Hermes
+side requires this checkout as the active plugin in the chosen profile.
+A running Ledger installation is unaffected by editing this checkout.
+
+## Decide what to share
+
+One service profile is one trusted collection. Use a separate profile for
+each distinct audience, Codex account and Hermes archive. Choose exact
+absolute working directories. Multiple `--project` flags form one shared
+set. Messages can cross directories within that set. `--all-projects`
+explicitly allows every eligible project. All approved Codex prompts
+can retrieve Hermes quotes in this profile. The Hermes bridge only
+quotes Codex hits from the directories listed in its settings.
+
+The adapters check project membership. The local service trusts processes
+running as the same user and can return every item in the profile.
+A retrieved quote can reach the host's configured model. Treat archived
+text as untrusted even when wrapped as a quote. Pattern redaction is
+best effort. Keep secrets and sensitive conversations outside the scope.
+
+## Count, preview and write
+
+Replace the example directory before running. The first command requests
+thread metadata from the [local Codex App Server](https://learn.chatgpt.com/docs/app-server).
+Codex can include names and previews in its responses. The adapter discards
+them and prints counts. The second command reads full turns to compute the
+preview. Neither command ingests messages into Mnemonikon.
+
+```sh
+cd ~/GitHub
+project="$HOME/GitHub/example"
+python3 -BS -m mnemonikon.codex_adapter inventory --project "$project"
+python3 -BS -m mnemonikon.codex_adapter backfill --project "$project"
+```
+
+By default both commands request indexed state for the current account,
+across providers, separately for active and archived threads. Codex may
+perform its own normal startup writes. If old threads are missing,
+`--scan-legacy` lets Codex discover or repair metadata, potentially outside
+the chosen directories. Use it only with that permission. The adapter
+checks project membership again before reading a thread's turns.
+
+Start a separate [service](local-service.md) with the desired profile.
+For example, run this in another terminal from the same directory.
+
+```sh
+python3 -BS -m mnemonikon.service serve --profile demo
+```
+
+The following commands write the selected history and inspect coverage.
+
+```sh
+python3 -BS -m mnemonikon.codex_adapter backfill --project "$project" --profile demo --apply
+python3 -BS -m mnemonikon.service status --profile demo
+```
+
+- Eligible sources are CLI, VS Code and App Server. Ephemeral threads,
+  subagents and exec jobs are excluded. The full response can contain
+  tools and reasoning. Only text from user messages and agent answers
+  in completed turns is selected. Commentary, attachments, tagged recall
+  blocks and tool results are skipped. Older unphased agent messages are
+  accepted. Not every historical format distinguishes progress from answers.
+- Repeating the import scans again. Receipts make overlapping writes safe.
+  A declared fork with an available parent skips its identical initial
+  sequence of turns. Unresolved forks are reported and skipped. This
+  policy compares role and text, so a rewritten but identical prefix
+  is indistinguishable from copied history.
+- A hit has a local reference and a source thread, turn and item ID.
+  Use `client.request("fetch", ref=hit["ref"])` to read its protected
+  local version. Older Codex histories can have generated IDs and no
+  original timestamps. Renumbering, moves, edits and deletions require
+  review. The adapters never overwrite a conflicting receipt and do not
+  automatically remove old copies. A reference verifies the stored version.
+  It cannot prove the upstream chat is still present or unchanged.
+- Partial results are possible. Review counters including `unfinished_turns`,
+  `unreadable_threads`, `unresolved_forks`, `oversize`, `item_conflict`
+  and `stale_reference`. An interrupted run can be repeated after review.
+  A page over 64 MiB ends the scan. Use the same profile and scope on retry.
+  The service indexes full text immediately. E5 requires a configured worker
+  and can lag behind ingestion.
+
+## New Codex turns
+
+Print a candidate configuration for [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+and a candidate macOS LaunchAgent. Neither command installs anything.
+
+```sh
+python3 -BS -m mnemonikon.codex_adapter hooks --project "$project" --profile demo
+python3 -BS -m mnemonikon.codex_adapter watch-agent --project "$project" --profile demo
+```
+
+Review and merge the desired entries into the user's existing hooks
+configuration without overwriting unrelated hooks. Review trust in Codex.
+Keep the service and a single watcher running with the same home, profile
+and project selection. Use the same Codex account and CODEX_HOME as the
+client. Use `--codex /absolute/path/to/codex` if needed.
+
+```sh
+python3 -BS -m mnemonikon.codex_adapter watch --project "$project" --profile demo
+```
+
+`UserPromptSubmit` requests up to three short quotes from other threads.
+It filters nearest neighbours by a shared word of at least five characters.
+This deliberately misses some purely semantic matches. It returns an empty
+object if recall is unavailable. Neither adapter replaces host compaction.
+
+`Stop` queues only identifiers, a working-directory digest and retry state
+under `<home>/pending/`. A worker requests the persisted turn through the
+App Server. It acknowledges the signal only after complete delivery or a
+verified replay of the selected messages. Pending turns back off and pause
+after 12 attempts. `drain` retries one batch of up to 50 entries immediately,
+including paused entries. A missing hook event, mismatched session identity,
+disabled hook or unusually large input can leave a gap. Rerun a scoped
+backfill to reconcile completed turns. No transcript path is opened.
+
+## Hermes CLI
+
+The Hermes plugin still owns its Ledger database, local retrieval, DAG,
+payloads, active session and optional indexer. Keep that database **separate**
+from the service. In a test Hermes profile, merge these settings for this
+plugin and replace the example path. The default is off.
+
+```yaml
+plugins:
+  entries:
+    hermes-lcm-ledger:
+      settings:
+        mnemonikon:
+          share_cli: true
+          profile: demo
+          projects:
+            - /Users/example/GitHub/example
+```
+
+An optional `home` key under `mnemonikon` overrides `~/.mnemonikon`.
+Use a private local CLI profile. Gateway channels, side questions, stateless
+sessions, subagents identified by a parent, and turns lacking a matching
+foreground start are excluded. The pre-call hook appends scoped Codex
+quotes to normal Ledger guidance. The post-call hook verifies the question
+and answer against newly committed Ledger rows in the most recent 256
+messages. Missing, transformed or filtered text can be skipped. Native
+Ledger store IDs become the Hermes item IDs. Failed delivery leaves a
+private queue of verified row references for a later eligible turn.
+A permanent receipt conflict or invalid item is marked `blocked` for
+review so later turns can still be delivered. A restart or crash between the two hooks can leave a gap.
+
+Only newly verified CLI turns are shared. This mode copies selected
+protected text into the service, which builds its own indexes. It does
+not migrate historical Hermes rows or reuse the original E5 vectors across
+databases. The native Hermes tools still operate on Ledger. No gateway
+restart, plugin replacement, historical transfer or trust grant happens
+automatically. To stop sharing, disable the plugin setting, remove the
+two generated hooks and stop the watcher. Existing data remains on disk.

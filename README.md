@@ -9,7 +9,9 @@ can store and retrieve messages without a Hermes installation. The existing
 Hermes adapter uses the same storage layer and retains the
 plugin identity and archive format of
 [LCM Ledger v1.1.4](https://github.com/ben-wf/hermes-lcm-ledger/commit/df1a1870ca88843b8bb4740f1b476c014a86124f).
-Connecting both hosts to the service and importing Codex history are planned.
+The [opt-in local adapters](docs/local-adapters.md) can import Codex history,
+exchange new text turns with the Hermes CLI and retrieve source-linked quotes.
+Existing Hermes archives stay separate.
 See the [local architecture and first milestone](docs/mnemonikon.md).
 
 The following guide describes the inherited Hermes plugin. Its installation

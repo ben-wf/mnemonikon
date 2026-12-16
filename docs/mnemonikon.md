@@ -37,7 +37,8 @@ closing the archive. Keep independent access domains in separate profiles.
 
 Hermes still owns the active session, agent clones, model calls, compaction
 and hook registration. The [local service](local-service.md) now supports
-separate clients. Host adapters and migration remain future work.
+separate clients. The [local adapters](local-adapters.md) support scoped
+Codex backfill and exchange with the Hermes CLI. Migration remains separate.
 
 ## Where the engine runs
 
@@ -69,31 +70,18 @@ directory together at their existing paths. Reuse compatible E5 profiles,
 passage vectors and chunk vectors. A new home must never silently create an
 empty replacement archive for an existing profile.
 
-Keep standalone Hermes operation available. In shared mode, route writes
+Keep standalone Hermes operation available. The optional CLI adapter currently copies selected turns into a separate
+service profile. For a future single-archive migration, route writes
 through the service and prevent a second indexer from starting. A service
 outage must be visible. Avoid silently switching to a competing writer.
 Test ownership transfer and rollback in an isolated profile before migration.
 
 ## Codex history and new turns
 
-Use the [Codex App Server](https://learn.chatgpt.com/docs/app-server) to
-enumerate active and archived threads separately. Explicitly select thread
-sources and providers. Page through full turns and use item pagination where
-supported. Report missing history and unsupported stores. Start with user and
-assistant messages. Exclude injected context, private reasoning and raw tool
-output from the initial Codex ingestion policy.
-
-Use [local hooks](https://learn.chatgpt.com/docs/hooks) for prompt-time
-recall and to signal that a turn needs reconciliation. Read persisted turns
-through the same ingestion path used for historical indexing. A hook payload
-alone may omit items or arrive more than once.
-
-Map the source profile, thread, turn and item identifiers to a local message
-ID. Preserve original timestamps and verify text spans against the source
-before quoting. Commit the mapping and message atomically. Resume interrupted
-scans without duplicating live turns. Reconcile edits, forks and removals
-before serving stale evidence. Give live turns priority over historical work.
-Report archive, full-text and semantic coverage separately.
+See the [local adapter guide](local-adapters.md) for the opt-in commands,
+project boundaries, identity rules and retry behavior. Automatic handling
+of upstream edits and removals remains open. A scoped replay currently
+flags conflicting identities and preserves the original archived content.
 
 ## First acceptance test
 

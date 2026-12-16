@@ -400,6 +400,7 @@ def register(ctx):
 def _register(ctx):
     from .config import LCMConfig, hermes_profile_home, slash_command_setting
     from .engine import LCMEngine, resolve_active_lcm_engine
+    from .hermes_bridge import configured_bridge
     from .schemas import (
         LCM_GREP,
         LCM_RECALL,
@@ -424,6 +425,7 @@ def _register(ctx):
 
     # Register as the context engine (replaces ContextCompressor)
     ctx.register_context_engine(engine)
+    bridge = configured_bridge(ctx, engine)
     if (config.embeddings_enabled and config.embedding_auto_index
             and config.embedding_provider == "local-e5" and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following
@@ -540,7 +542,8 @@ def _register(ctx):
                 retained = section_rendered or _history_has_recall_policy(
                     payload.get("conversation_history"), recall_policy
                 )
-                return _pre_llm_context(active_engine, "" if retained else recall_policy, payload)
+                baseline = _pre_llm_context(active_engine, "" if retained else recall_policy, payload)
+                return bridge.before(active_engine, payload, baseline) if bridge else baseline
 
             register_hook("pre_llm_call", _on_pre_llm_call)
         except Exception as exc:
@@ -677,6 +680,8 @@ def _register(ctx):
                     conversation_id=conversation_id,
                 )
                 active_engine.ingest(history)
+                if bridge:
+                    bridge.after(active_engine, kwargs)
             except Exception as exc:
                 logger.warning("LCM post_llm_call ingest error: %s", exc)
 

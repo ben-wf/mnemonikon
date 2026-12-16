@@ -251,3 +251,32 @@ def test_protected_text_is_used_for_receipts_and_retrieval(home):
         assert "syntheticexample12345" not in content
         assert "LCM sensitive redaction" in content
         assert not client.request("recall", query="syntheticexample12345")["hits"]
+
+
+def test_existing_profile_before_project_tracking(home):
+    with running(home) as (_, client):
+        ref = client.request("ingest", **ITEM)["ref"]
+    # Reconstruct the original receipts schema without requiring SQLite DROP COLUMN.
+    with sqlite3.connect(home / "profiles" / "default" / "lcm.db") as db:
+        db.execute("ALTER TABLE mnemonikon_items RENAME TO new_items")
+        db.execute("""
+            CREATE TABLE mnemonikon_items (
+                source TEXT NOT NULL, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                item_id TEXT NOT NULL, store_id INTEGER NOT NULL UNIQUE,
+                input_hash TEXT NOT NULL, row_hash TEXT NOT NULL,
+                PRIMARY KEY (source,thread_id,turn_id,item_id)
+            ) WITHOUT ROWID
+        """)
+        db.execute("""
+            INSERT INTO mnemonikon_items SELECT source,thread_id,turn_id,item_id,
+                store_id,input_hash,row_hash FROM new_items
+        """)
+        db.execute("DROP TABLE new_items")
+    db.close()
+    with running(home) as (_, client):
+        assert client.request("ingest", **ITEM) == {"ref": ref, "inserted": False}
+        assert "project" not in client.request("fetch", ref=ref)["origin"]
+        with pytest.raises(ServiceError, match="item_conflict"):
+            client.request("ingest", **ITEM, project="/tmp/other")
+        new = client.request("ingest", **dict(ITEM, item_id="new"), project="/tmp/demo")
+        assert client.request("fetch", ref=new["ref"])["origin"]["project"] == "/tmp/demo"

@@ -68,6 +68,10 @@ def _acquire_vector_store(
     shared across callers and is not safe for concurrent use.
     """
     resolved_scan = int(scan_rows) if scan_rows is not None else -1
+    if not getattr(engine, "_pool_vector_stores", True):
+        return vector_store_cls(
+            engine._store.db_path, config=engine._config, bounded_scan_rows=scan_rows
+        ), None, True
     key = (str(engine._store.db_path), resolved_scan)
     with _pool_lock:
         entry = _vector_store_pool.get(key)

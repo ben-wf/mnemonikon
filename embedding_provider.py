@@ -1527,12 +1527,12 @@ class LocalE5Provider:
     provider_id = "local-e5"
     dim = 384
 
-    def __init__(self, model, timeout):
+    def __init__(self, model, timeout, *, home=None):
         if model != "intfloat/multilingual-e5-small":
             raise ProviderUnavailable("local-e5 requires intfloat/multilingual-e5-small")
         self.model_id = model
         self.timeout = timeout
-        home = hermes_profile_home()
+        home = Path(home).expanduser() if home else hermes_profile_home()
         self.python = home / "tools/lcm-e5/venv/bin/python"
         self.model_dir = home / "cache/lcm-e5/model"
 
@@ -1816,7 +1816,7 @@ def resolve_provider(
             ),
         )
     if provider == "local-e5":
-        return LocalE5Provider(model, timeout)
+        return LocalE5Provider(model, timeout, home=getattr(config, "local_e5_home", ""))
     if provider == "ollama":
         return OllamaProvider(
             model,

@@ -1,7 +1,42 @@
 # Mnemonikon on one Mac
 
-This is the proposed design for the first milestone. Checking out the source
-does not install a service, create a runtime directory or connect to a chat.
+## Available now
+
+`MemoryCore` opens a writable archive in an explicit profile directory. It
+uses the same SQLite stores and retrieval code as the Hermes plugin. It needs
+no Hermes installation, session, environment file or background service.
+From the parent of a checkout named `mnemonikon`, try a temporary profile.
+
+```python
+from tempfile import TemporaryDirectory
+from mnemonikon.core import MemoryCore
+
+with TemporaryDirectory() as profile, MemoryCore(profile) as memory:
+    ids = memory.append(
+        source="example",
+        thread_id="one",
+        messages=[{"role": "user", "content": "The project is called Solstice."}],
+    )
+    hit = memory.recall("Solstice")["hits"][0]
+    assert hit["store_id"] == ids[0]
+    assert memory.message(ids[0])["content"] == hit["content"]
+```
+
+By default the archive is `<profile>/lcm.db` and recall uses full-text search.
+An explicit `LCMConfig` can select an existing database and embedding profile.
+Relative database paths resolve under the supplied directory. For local E5,
+`local_e5_home` points to the root containing `tools/lcm-e5/venv` and
+`cache/lcm-e5/model`. It defaults to the supplied profile. Recall can reuse
+existing vectors. The standalone API does not start an indexer.
+
+Only trusted callers should use this API. Every append stores a new batch.
+The adapter must reconcile replayed messages. A source and thread ID form
+the session key. Recall searches the entire profile and the optional current
+session only affects ranking. The caller must finish all operations before
+closing the archive. Keep independent access domains in separate profiles.
+
+Hermes still owns the active session, agent clones, model calls, compaction
+and hook registration. The following sections describe the planned service.
 
 ## Where the engine runs
 

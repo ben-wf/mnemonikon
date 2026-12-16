@@ -298,8 +298,9 @@ def _fts_primary_value(result: Dict[str, Any], sort: str | None) -> float:
     return rank_value
 
 
-def build_message_fts_spec(conn=None) -> ExternalContentFtsSpec:
+def build_message_fts_spec(conn=None, *, integrity_interval_hours=None) -> ExternalContentFtsSpec:
     return ExternalContentFtsSpec(
+        integrity_interval_hours=integrity_interval_hours,
         table_name="messages_fts",
         content_table="messages",
         content_rowid="store_id",
@@ -335,7 +336,9 @@ def build_message_fts_spec(conn=None) -> ExternalContentFtsSpec:
 class MessageStore:
     """SQLite-backed immutable message store."""
 
-    def __init__(self, db_path: str | Path, *, ingest_protection_config=None, hermes_home: str = ""):
+    def __init__(self, db_path: str | Path, *, ingest_protection_config=None, hermes_home: str = "",
+                 integrity_interval_hours: float | None = None):
+        self._integrity_interval_hours = integrity_interval_hours
         self.db_path = Path(db_path)
         self._is_memory_database = str(self.db_path) == ":memory:"
         if not self._is_memory_database:
@@ -374,8 +377,9 @@ class MessageStore:
         if not self._is_memory_database:
             _restrict_existing_sqlite_artifacts(self.db_path)
         self._message_table = ROWS if is_packed(self._conn) else "messages"
+        spec = build_message_fts_spec(self._conn, integrity_interval_hours=self._integrity_interval_hours)
         if self._message_table == ROWS:
-            ensure_external_content_fts(self._conn, build_message_fts_spec(self._conn))
+            ensure_external_content_fts(self._conn, spec)
             run_versioned_migrations(self._conn)
             self._conn.commit()
             return
@@ -407,10 +411,7 @@ class MessageStore:
                 value TEXT
             );
         """)
-        ensure_external_content_fts(
-            self._conn,
-            build_message_fts_spec(self._conn),
-        )
+        ensure_external_content_fts(self._conn, spec)
         run_versioned_migrations(self._conn)
         self._ensure_source_column()
         self._ensure_conversation_id_column()

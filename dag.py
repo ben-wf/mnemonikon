@@ -116,8 +116,9 @@ def _fts_primary_value(node: "SummaryNode", sort: str | None) -> float:
     return rank_value
 
 
-def build_nodes_fts_spec() -> ExternalContentFtsSpec:
+def build_nodes_fts_spec(*, integrity_interval_hours=None) -> ExternalContentFtsSpec:
     return ExternalContentFtsSpec(
+        integrity_interval_hours=integrity_interval_hours,
         table_name="nodes_fts",
         content_table="summary_nodes",
         content_rowid="node_id",
@@ -165,7 +166,8 @@ class SummaryDAG:
 
     DELETE_SESSION_SCOPE_TABLE = _DELETE_SESSION_SCOPE_TABLE
 
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, *, integrity_interval_hours: float | None = None):
+        self._integrity_interval_hours = integrity_interval_hours
         self.db_path = Path(db_path)
         self._conn: Optional[sqlite3.Connection] = None
         self._db_lock = threading.RLock()
@@ -222,7 +224,7 @@ class SummaryDAG:
         ensure_leaf_publication_schema(self._conn)
         ensure_external_content_fts(
             self._conn,
-            build_nodes_fts_spec(),
+            build_nodes_fts_spec(integrity_interval_hours=self._integrity_interval_hours),
         )
         run_versioned_migrations(self._conn)
         self._ensure_source_window_columns()

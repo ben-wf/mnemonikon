@@ -65,12 +65,14 @@ class ExternalContentFtsSpec:
         content_rowid: str,
         indexed_column: str,
         trigger_sqls: Sequence[str],
+        integrity_interval_hours: float | None = None,
     ) -> None:
         self.table_name = table_name
         self.content_table = content_table
         self.content_rowid = content_rowid
         self.indexed_column = indexed_column
         self.trigger_sqls = tuple(trigger_sqls)
+        self.integrity_interval_hours = integrity_interval_hours
 
 
 def _is_sqlite_lock_error(exc: BaseException) -> bool:
@@ -2562,7 +2564,9 @@ def _record_integrity_checked(
 def _should_run_integrity_check(
     conn: sqlite3.Connection, spec: ExternalContentFtsSpec, *, now: float | None = None
 ) -> bool:
-    hours = _integrity_check_interval_hours()
+    hours = spec.integrity_interval_hours
+    if hours is None:
+        hours = _integrity_check_interval_hours()
     if hours == 0:
         return True
     if hours < 0:

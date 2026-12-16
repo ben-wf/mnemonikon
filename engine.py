@@ -27,6 +27,7 @@ from .codex_routing import (
     _is_codex_gpt55_route,
 )
 from .config import LCMConfig
+from .core import ArchiveStorage
 from .dag import SummaryDAG, SummaryNode
 from .diagnostics import _enforce_state_db_containment
 from .engine_registry import (
@@ -82,14 +83,11 @@ from .runtime_identity import (
     _plugin_metadata,
 )
 from .rollup_builder import (
-    initialize_rollup_invalidation_outbox,
     mark_stale_for_published_summary,
     run_rollup_maintenance,
 )
 from .assertion_extraction import ModelAssertionExtractor
 from .assertion_store import AssertionStore, SourceSnapshot
-from .adaptive_retrieval import AdaptiveRetrievalRegistry
-from .query_view_store import QueryViewStore
 from .schemas import (
     LCM_DESCRIBE,
     LCM_DOCTOR,
@@ -129,7 +127,6 @@ from .reconcile import ReconcileMixin, _PRESERVED_OBJECTIVE_CONTEXT_PREFIX
 from .compaction import CompactionMixin
 from .reset_state import ResetStateMixin
 from .bypass import BypassMixin
-from .lifecycle_state import LifecycleStateStore
 from .message_content import (
     extract_codex_message_items_text,
     normalize_content_value,
@@ -141,14 +138,12 @@ from .sqlite_util import (
     _is_sqlite_locked_error,
     _temporary_sqlite_busy_timeout,
 )
-from .store import MessageStore
 from .tokens import count_message_tokens, count_messages_tokens, count_tokens
 from . import tools as lcm_tools
 
 logger = logging.getLogger(__name__)
 
 _ASSERTION_EXTRACTION_PROCESS_SLOT = threading.BoundedSemaphore(1)
-_STORAGE_BIND_PROCESS_LOCK = threading.RLock()
 
 class _RollupMaintenanceScheduler:
     """Run deduplicated rollup jobs on one process-wide worker.
@@ -417,12 +412,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
 
         if _storage_source is not None and getattr(_storage_source, "_store", None) is not None:
             self._owns_storage = False
-            self._store = _storage_source._store
-            self._dag = _storage_source._dag
-            self._lifecycle = _storage_source._lifecycle
-            self._assertions = _storage_source._assertions
-            self._query_views = _storage_source._query_views
-            self._adaptive_retrieval = _storage_source._adaptive_retrieval
+            self._attach_storage(_storage_source._storage)
             self._assertion_extractor = _storage_source._assertion_extractor
         else:
             self._owns_storage = True
@@ -716,101 +706,41 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             return Path(hermes_home) / "lcm.db"
         return Path.home() / ".hermes" / "lcm.db"
 
+    def _attach_storage(self, storage: ArchiveStorage) -> None:
+        # Keep the existing handles for the Hermes tool and compaction contracts.
+        self._storage = storage
+        self._store = storage.messages
+        self._dag = storage.dag
+        self._lifecycle = storage.lifecycle
+        self._assertions = storage.assertions
+        self._query_views = storage.query_views
+        self._adaptive_retrieval = storage.adaptive_retrieval
+
     def _bind_storage(self, db_path: str | Path, hermes_home: str = "") -> None:
-        """Bind store/DAG/lifecycle helpers to one SQLite database."""
-        with _STORAGE_BIND_PROCESS_LOCK:
-            self._assertions = None
-            self._query_views = None
-            self._adaptive_retrieval = None
+        storage = ArchiveStorage(db_path, self._config, hermes_home)
+        try:
             self._assertion_extractor = None
-            deadline: float | None = None
-            delay = 0.02
-            while True:
-                try:
-                    self._store = MessageStore(
-                        db_path,
-                        ingest_protection_config=self._config,
-                        hermes_home=hermes_home,
-                    )
-                    self._dag = SummaryDAG(db_path)
-                    if self._config.temporal_rollups_enabled:
-                        # Install the transaction-coupled summary mutation triggers before
-                        # this engine can publish or delete a DAG node.
-                        initialize_rollup_invalidation_outbox(self._dag)
-                    self._lifecycle = LifecycleStateStore(db_path)
-                    self._assertions = (
-                        AssertionStore(db_path)
-                        if bool(getattr(self._config, "assertions_enabled", False))
-                        else None
-                    )
-                    self._query_views = (
-                        QueryViewStore(db_path)
-                        if bool(getattr(self._config, "query_views_enabled", False))
-                        or bool(getattr(self._config, "adaptive_retrieval_enabled", False))
-                        else None
-                    )
-                    self._adaptive_retrieval = (
-                        AdaptiveRetrievalRegistry(self._query_views)
-                        if bool(
-                            getattr(self._config, "adaptive_retrieval_enabled", False)
-                        )
-                        else None
-                    )
-                    if (
-                        self._assertions is not None
-                        and bool(getattr(self._config, "assertion_extraction_enabled", False))
-                    ):
-                        self._assertion_extractor = ModelAssertionExtractor(
-                            self._assertions,
-                            model=self._assertion_extraction_model(),
-                            timeout_seconds=self._assertion_extraction_timeout(),
-                        )
-                    break
-                except (sqlite3.OperationalError, sqlite3.DatabaseError) as exc:
-                    self._close_storage()
-                    msg = str(exc).lower()
-                    now = time.monotonic()
-                    if deadline is None:
-                        deadline = now + 5.0
-                    if not any(k in msg for k in ("locked", "busy", "disk i/o", "ioerr", "file is not a database")) or now >= deadline:
-                        raise
-                    time.sleep(delay)
-                    delay = min(delay * 2, 0.25)
-                except Exception:
-                    self._close_storage()
-                    raise
+            if storage.assertions is not None and self._config.assertion_extraction_enabled:
+                self._assertion_extractor = ModelAssertionExtractor(
+                    storage.assertions, model=self._assertion_extraction_model(),
+                    timeout_seconds=self._assertion_extraction_timeout(),
+                )
+        except Exception:
+            storage.close()
+            raise
+        self._attach_storage(storage)
 
     def _close_storage(self) -> None:
-        """Best-effort close of currently bound SQLite helpers."""
-        if not getattr(self, "_owns_storage", True):
-            for attr in (
-                "_adaptive_retrieval",
-                "_store",
-                "_dag",
-                "_lifecycle",
-                "_assertions",
-                "_query_views",
-                "_assertion_extractor",
-            ):
-                setattr(self, attr, None)
-            return
-
-        for attr in (
-            "_adaptive_retrieval",
-            "_store",
-            "_dag",
-            "_lifecycle",
-            "_assertions",
-            "_query_views",
-        ):
-            helper = getattr(self, attr, None)
-            close = getattr(helper, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    logger.debug("LCM failed closing %s during profile rebind", attr, exc_info=True)
-            setattr(self, attr, None)
+        """Detach this runtime. Only the owner closes shared handles."""
+        if self._owns_storage and self._storage is not None:
+            try:
+                self._storage.close()
+            except Exception:
+                logger.debug("LCM failed closing storage during profile rebind", exc_info=True)
+        self._storage = None
+        self._store = self._dag = self._lifecycle = None
+        self._assertions = self._query_views = self._adaptive_retrieval = None
+        self._assertion_extractor = None
 
     def _assertion_extraction_model(self) -> str:
         return str(
@@ -6835,14 +6765,5 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         if stop is not None:
             stop.set()
         self._unregister_active_engine_binding()
-        if not getattr(self, "_owns_storage", True):
-            return
-        if self._adaptive_retrieval is not None:
-            self._adaptive_retrieval.close()
-        self._store.close()
-        self._dag.close()
-        self._lifecycle.close()
-        if self._assertions is not None:
-            self._assertions.close()
-        if self._query_views is not None:
-            self._query_views.close()
+        if self._owns_storage and self._storage is not None:
+            self._storage.close()

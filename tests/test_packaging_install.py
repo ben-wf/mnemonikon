@@ -102,6 +102,9 @@ def _register_plugin_with_command(
         get_session_env=lambda name, default="": session_values.get(name, default)
     )
     fake_gateway = types.SimpleNamespace(session_context=fake_session_context)
+    # A previous real-host import can leave a config submodule attached to
+    # sys.modules after we replace its parent with the minimal CLI double.
+    monkeypatch.delitem(sys.modules, "hermes_cli.config", raising=False)
     monkeypatch.setitem(sys.modules, "hermes_cli", fake_hermes_cli)
     monkeypatch.setitem(sys.modules, "hermes_cli.plugins", fake_plugins)
     monkeypatch.setitem(sys.modules, "gateway", fake_gateway)

@@ -199,14 +199,14 @@ The same OS user can also access the local socket directly. A shared
 multi-user agent with shell access requires separate OS isolation.
 Keep unrelated users outside this environment.
 
-1. Choose one dedicated service profile. To include native Ledger history,
-   use an authorized, offline SQLite backup and matching payload directory
-   in that profile. Start the service with `--ledger-history` only for this
-   case. It treats existing rows without ingestion receipts as Hermes history.
-   It preserves original session and store IDs and reports the native platform.
-   It cannot reconstruct missing turn IDs. With the flag off, unreceipted
-   rows are excluded from service results and fetch. Keep the original
-   archive under the Hermes plugin's sole ownership. A snapshot is point-in-time.
+1. Choose one dedicated service profile. To migrate a standalone Ledger
+   installation, use the [offline migration guide](ledger-migration.md)
+   before starting the service. In a unified archive, `--ledger-history`
+   enables only the historical user and assistant rows identified during
+   migration. New rows require an admission receipt. On an independent
+   snapshot the same flag treats all unreceipted rows as Hermes history.
+   Use it there only when that entire snapshot is approved. The service
+   preserves session and store IDs but cannot reconstruct missing turn IDs.
 2. Select `--all-projects` for the Codex inventory, backfill, hooks and
    watcher if the entire eligible Codex history belongs in the collection.
    Preview before applying. This selection does not override account,

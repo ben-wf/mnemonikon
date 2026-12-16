@@ -116,3 +116,15 @@ def test_email_access_follows_current_hermes_profile(monkeypatch):
     for value in ("*", "", "missing@example.org", "[invalid"):
         scope["EMAIL_ALLOWED_USERS"] = value
         assert not _gateway_owner(engine, "hermes-allowlist")
+
+
+def test_common_tool_matches_cannot_hide_or_replace_a_real_message(tmp_path):
+    with MemoryCore(tmp_path) as memory:
+        store = memory._storage.messages
+        text = "a " * 12000 + "Nordlicht selected"
+        store.append("historic", {"role": "user", "content": text}, source="cli")
+        store.append_batch("historic", [{"role": "tool", "content": "Nordlicht output"}] * 100, source="cli")
+        history = ArchiveItems(memory, ledger_history=True)
+        hit, = history.recall(query="Nordlicht")["hits"]
+        assert hit["offset"] > 0 and "Nordlicht" in hit["content"]
+        assert text[hit["offset"]:][:len(hit["content"])] == hit["content"]

@@ -6,6 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass
 import sqlite3
 
+from .packed_archive import physical_messages
 from .vector_store import KNNResult, _load_numpy
 
 
@@ -45,8 +46,10 @@ class PassageCache:
             old = self.snapshot
             if old and (identity, version) == (old.identity, old.version):
                 return
-            count = db.execute("""
-                SELECT count(*) FROM lcm_chunk_meta WHERE identity_hash=? AND archived=0
+            table = physical_messages(db)
+            count = db.execute(f"""
+                SELECT count(*) FROM lcm_chunk_meta c JOIN {table} m ON m.store_id=c.store_id
+                WHERE c.identity_hash=? AND c.archived=0 AND m.role IN ('user','assistant')
             """, (identity,)).fetchone()[0]
             # Limit resident float data to 768 MiB. Keep Ledger's bounded-memory
             # path for larger profiles and cases without NumPy.
@@ -62,10 +65,11 @@ class PassageCache:
             high = old.high if append else 0
             if not append:
                 self.snapshot = old = None
-            rows = db.execute("""
+            rows = db.execute(f"""
                 SELECT v.rowid,v.chunk_id,v.vec FROM lcm_chunk_vectors v
                  WHERE v.rowid>? AND v.identity_hash=? AND EXISTS (
-                    SELECT 1 FROM lcm_chunk_meta m WHERE m.identity_hash=v.identity_hash
+                    SELECT 1 FROM lcm_chunk_meta m JOIN {table} r ON r.store_id=m.store_id
+                    WHERE r.role IN ('user','assistant') AND m.identity_hash=v.identity_hash
                       AND m.chunk_id=v.chunk_id AND m.archived=0)
                  ORDER BY v.rowid
             """, (high, identity))

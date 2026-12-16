@@ -136,3 +136,10 @@ The service budgets 1.1 seconds for hybrid recall, including the query
 embedding. During matrix warmup, without NumPy, or above the size limit,
 results can have bounded semantic coverage while full text is available.
 Use a normal Python invocation without `-S` to make installed NumPy visible.
+
+Service search ranks user and assistant messages. For full text it visits
+matching row IDs newest first, filters by role before loading message bodies
+and reserves time for semantic search. The resident E5 matrix includes
+conversation passages only. Status counts all archived chunks, including
+historical tool outputs. A full semantic scan therefore describes the
+searchable conversation vectors, not every row in the archive.

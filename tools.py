@@ -4231,18 +4231,23 @@ def _lcm_recall_fts_arm(
     verbatim_snippets: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """FTS arm: raw messages across ALL sessions (no conversation filter)."""
-    payload = _lcm_grep_full_text_with_deadline(
-        {
-            "query": query,
-            "mode": "recall",
-            "session_scope": "all",
-            "limit": candidate_limit,
-        },
-        engine=engine,
-        deadline=deadline,
-        limit_cap=_LCM_GREP_HYBRID_CANDIDATE_CAP,
-        verbatim_snippets=verbatim_snippets,
-    )
+    if getattr(engine, "_service_search", False):
+        from .service_fts import conversation_matches
+
+        payload = conversation_matches(engine, query, candidate_limit, deadline)
+    else:
+        payload = _lcm_grep_full_text_with_deadline(
+            {
+                "query": query,
+                "mode": "recall",
+                "session_scope": "all",
+                "limit": candidate_limit,
+            },
+            engine=engine,
+            deadline=deadline,
+            limit_cap=_LCM_GREP_HYBRID_CANDIDATE_CAP,
+            verbatim_snippets=verbatim_snippets,
+        )
     if "error" in payload:
         return [], payload
     hits: list[dict[str, Any]] = []

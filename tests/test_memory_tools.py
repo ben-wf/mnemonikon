@@ -1,0 +1,94 @@
+"""Private archive tools and native Ledger provenance on invented data."""
+
+from io import BytesIO, StringIO
+import json
+from types import SimpleNamespace
+import sys
+
+import pytest
+
+from hermes_lcm.archive_items import ArchiveItems, ItemError
+from hermes_lcm.core import MemoryCore
+from hermes_lcm.hermes_bridge import configured_bridge
+from hermes_lcm.memory_tools import StdioServer, call_tool
+
+
+def test_native_rows_require_explicit_history_and_verified_fetch(tmp_path):
+    with MemoryCore(tmp_path) as memory:
+        store = memory._storage.messages
+        store.append("historic", {"role": "user", "content": "Nordlicht selected"}, source="cli")
+        store.append("historic", {"role": "tool", "content": "Nordlicht tool output"}, source="cli")
+        normal = ArchiveItems(memory)
+        assert not normal.recall(query="Nordlicht")["hits"]
+        history = ArchiveItems(memory, ledger_history=True)
+        hit, = history.recall(query="Nordlicht")["hits"]
+        origin = hit["origin"]
+        assert origin["source"] == "hermes" and origin["platform"] == "cli"
+        assert origin["thread_id"] == "historic" and "turn_id" not in origin
+        assert history.fetch(ref=hit["ref"])["content"] == "Nordlicht selected"
+        with pytest.raises(ItemError, match="stale_reference"):
+            normal.fetch(ref=hit["ref"])
+
+
+def test_mcp_exchange_limits_methods_and_preserves_offsets():
+    requests = []
+
+    def request(method, **params):
+        requests.append(method)
+        return {"offset": 3, "content": "Tür", "total_chars": 8}
+
+    client = SimpleNamespace(request=request)
+    server = StdioServer(client)
+    lines = [
+        {"id": 0, "method": "tools/list"},
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "mnemonikon_fetch",
+                                                   "arguments": {"ref": "test", "offset": 3}}},
+        {"id": 4, "method": "tools/call", "params": {"name": "ingest", "arguments": {}}},
+    ]
+    stream = BytesIO(b"".join(json.dumps(dict(r, jsonrpc="2.0")).encode() + b"\n" for r in lines))
+    output = StringIO()
+    server.serve(stream, output)
+    replies = list(map(json.loads, output.getvalue().splitlines()))
+    assert "error" in replies[0] and len(replies) == 5
+    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert len(replies[2]["result"]["tools"]) == 2
+    assert json.loads(replies[3]["result"]["content"][0]["text"])["next_offset"] == 6
+    assert replies[4]["result"]["isError"]
+    assert call_tool(client, "mnemonikon_search", {"query": "abc", "profile": "other"})["error"]
+    assert requests == ["fetch"]
+
+
+def test_gateway_requires_bound_owner_and_rechecks_after_switch(tmp_path, monkeypatch):
+    cfg = {"profile": "demo", "home": "/tmp/mn-unused", "full_profile": True,
+           "gateway_owners": {"telegram": "owner"}}
+    ctx = SimpleNamespace(get_config=lambda *a: cfg)
+    values = {"HERMES_SESSION_PLATFORM": "telegram", "HERMES_SESSION_ID": "s1",
+              "HERMES_SESSION_USER_ID": "owner", "HERMES_SESSION_CHAT_TYPE": "dm"}
+    monkeypatch.setitem(sys.modules, "gateway", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
+        bound_session_env=lambda key: values.get(key, "")))
+    with MemoryCore(tmp_path) as memory:
+        engine = SimpleNamespace(_store=memory._storage.messages, current_session_platform="telegram",
+                                 bound_session_id="s1", current_session_id="s1", side_channel_active=False,
+                                 current_session_stateless=False, current_session_ignored=False)
+        bridge = configured_bridge(ctx, engine)
+        event = dict(session_id="s1", turn_id="t1", platform="telegram", user_message="Nordlicht")
+        monkeypatch.setattr(bridge.client, "request", lambda *a, **k: {"hits": []})
+
+        def allowed():
+            return "hits" in json.loads(bridge.tool(engine, "mnemonikon_search", {"query": "Nordlicht"}))
+
+        assert not allowed()
+        bridge.before(engine, event, {})
+        assert allowed()
+        for key, value in (("CHAT_TYPE", "group"), ("USER_ID", "other"), ("ID", "other"),
+                           ("PLATFORM", "other"), ("CHAT_TYPE", ""), ("USER_ID", "")):
+            with monkeypatch.context() as m:
+                m.setitem(values, "HERMES_SESSION_" + key, value)
+                assert not allowed()
+        assert allowed()
+        bridge.after(engine, event)
+        assert not allowed()

@@ -118,7 +118,7 @@ including paused entries. A missing hook event, mismatched session identity,
 disabled hook or unusually large input can leave a gap. Rerun a scoped
 backfill to reconcile completed turns. No transcript path is opened.
 
-## Hermes CLI
+## Project-scoped Hermes CLI
 
 The Hermes plugin still owns its Ledger database, local retrieval, DAG,
 payloads, active session and optional indexer. Keep that database **separate**
@@ -149,10 +149,77 @@ private queue of verified row references for a later eligible turn.
 A permanent receipt conflict or invalid item is marked `blocked` for
 review so later turns can still be delivered. A restart or crash between the two hooks can leave a gap.
 
-Only newly verified CLI turns are shared. This mode copies selected
+With this configuration, only newly verified CLI turns are shared. This mode copies selected
 protected text into the service, which builds its own indexes. It does
 not migrate historical Hermes rows or reuse the original E5 vectors across
 databases. The native Hermes tools still operate on Ledger. No gateway
 restart, plugin replacement, historical transfer or trust grant happens
 automatically. To stop sharing, disable the plugin setting, remove the
 two generated hooks and stop the watcher. Existing data remains on disk.
+
+## Full private profile
+
+A full profile allows both hosts to search the entire shared collection
+explicitly via `mnemonikon_search` and page through a protected message via
+`mnemonikon_fetch`. These tools are independent of short automatic hints.
+New turns travel through the host adapters. The tools do not write messages,
+run SQL or accept a path or a profile from the model.
+
+**Use only with a private account and trusted clients.** A full-profile tool
+can read across projects regardless of which projects feed the archive.
+The same OS user can also access the local socket directly. A shared
+multi-user agent with shell access requires separate OS isolation.
+Keep unrelated users outside this environment.
+
+1. Choose one dedicated service profile. To include native Ledger history,
+   use an authorized, offline SQLite backup and matching payload directory
+   in that profile. Start the service with `--ledger-history` only for this
+   case. It treats existing rows without ingestion receipts as Hermes history.
+   It preserves original session and store IDs and reports the native platform.
+   It cannot reconstruct missing turn IDs. With the flag off, unreceipted
+   rows are excluded from service results and fetch. Keep the original
+   archive under the Hermes plugin's sole ownership. A snapshot is point-in-time.
+2. Select `--all-projects` for the Codex inventory, backfill, hooks and
+   watcher if the entire eligible Codex history belongs in the collection.
+   Preview before applying. This selection does not override account,
+   ephemeral, source, role or completed-turn checks.
+3. For Codex, review the [MCP configuration](https://learn.chatgpt.com/docs/mcp).
+   Add a local stdio server only in a user context permitted to read the
+   entire profile. Use absolute paths to Python and the checkout parent.
+
+```toml
+[mcp_servers.mnemonikon]
+command = "/opt/homebrew/bin/python3"
+args = ["-BS", "-m", "mnemonikon.memory_tools", "--profile", "demo", "--full-profile"]
+cwd = "/Users/example/GitHub"
+```
+
+4. For Hermes, use the native plugin settings below in place of the
+   project-scoped settings. Do not register an unrestricted MCP server
+   in a gateway. Omit the optional `gateway_owners` mapping for CLI only.
+   Replace the placeholder with the platform's exact stable user ID.
+
+```yaml
+plugins:
+  entries:
+    hermes-lcm-ledger:
+      settings:
+        mnemonikon:
+          share_cli: true
+          profile: demo
+          full_profile: true
+          gateway_owners:
+            telegram: "OWNER_USER_ID"
+```
+
+The Hermes adapter checks the active foreground engine and the host's
+task-local user ID, platform, session ID and DM status. It rechecks before
+each tool call and before sharing committed rows. Missing context, cron,
+group chats, channels and other senders are denied. Older Hermes hosts
+without `bound_session_env` cannot enable gateway sharing. Full mode adds
+two schemas to the native engine. The original 15 tools remain unchanged.
+
+A full profile shares conversation text. Raw tools, private reasoning,
+external attachments, ephemeral chats and externalized payload files
+are outside these tools. Retrieved text can still contain private data.
+The host's own conversation, model limits and compaction remain independent.

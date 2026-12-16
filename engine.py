@@ -657,6 +657,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             hermes_home=self._hermes_home,
             _storage_source=self,
         )
+        clone._mnemonikon_bridge = getattr(self, "_mnemonikon_bridge", None)
         clone.model = self.model
         clone.base_url = self.base_url
         clone.api_key = self.api_key
@@ -3767,7 +3768,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         return self.carry_over_new_session_context(old_session_id, new_session_id)
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
-        return [
+        schemas = [
             LCM_GREP,
             LCM_RECALL,
             LCM_QUERY_STATE,
@@ -3785,7 +3786,16 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             LCM_DOCTOR,
         ]
 
+        if getattr(self, "_mnemonikon_bridge", None):
+            from .memory_tools import TOOLS
+
+            schemas.extend({"name": name, **schema} for name, schema in TOOLS.items())
+        return schemas
+
     def handle_tool_call(self, name: str, args: Dict[str, Any], **kwargs) -> str:
+        bridge = getattr(self, "_mnemonikon_bridge", None)
+        if bridge and name in {"mnemonikon_search", "mnemonikon_fetch"}:
+            return bridge.tool(self, name, args)
         # Ingest live messages if passed (enables current-turn search)
         messages = kwargs.get("messages")
 

@@ -38,7 +38,8 @@ closing the archive. Keep independent access domains in separate profiles.
 Hermes still owns the active session, agent clones, model calls, compaction
 and hook registration. The [local service](local-service.md) now supports
 separate clients. The [local adapters](local-adapters.md) support scoped
-Codex backfill and exchange with the Hermes CLI. Migration remains separate.
+Codex backfill and exchange with the Hermes CLI and owner DMs. Migration
+remains separate.
 
 ## Where the engine runs
 
@@ -70,7 +71,7 @@ directory together at their existing paths. Reuse compatible E5 profiles,
 passage vectors and chunk vectors. A new home must never silently create an
 empty replacement archive for an existing profile.
 
-Keep standalone Hermes operation available. The optional CLI adapter
+Keep standalone Hermes operation available. The optional Hermes adapter
 currently copies selected turns into a separate
 service profile. For a future single-archive migration, route writes
 through the service and prevent a second indexer from starting. A service

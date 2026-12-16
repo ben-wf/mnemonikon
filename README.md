@@ -10,7 +10,8 @@ Hermes adapter uses the same storage layer and retains the
 plugin identity and archive format of
 [LCM Ledger v1.1.4](https://github.com/ben-wf/hermes-lcm-ledger/commit/df1a1870ca88843b8bb4740f1b476c014a86124f).
 The [opt-in local adapters](docs/local-adapters.md) can import Codex history,
-exchange new text turns with the Hermes CLI and retrieve source-linked quotes.
+exchange new text turns with Hermes and retrieve source-linked quotes.
+Private profiles can enable explicit search and fetch in Codex and Hermes.
 Existing Hermes archives stay separate.
 See the [local architecture and first milestone](docs/mnemonikon.md).
 

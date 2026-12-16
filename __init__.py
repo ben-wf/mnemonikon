@@ -424,8 +424,10 @@ def _register(ctx):
     engine = LCMEngine(config=config, hermes_home=str(hermes_profile_home()))
 
     # Register as the context engine (replaces ContextCompressor)
-    ctx.register_context_engine(engine)
     bridge = configured_bridge(ctx, engine)
+    if bridge and bridge.full:
+        engine._mnemonikon_bridge = bridge
+    ctx.register_context_engine(engine)
     if (config.embeddings_enabled and config.embedding_auto_index
             and config.embedding_provider == "local-e5" and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following

@@ -1,4 +1,4 @@
-"""Optional exchange of verified, local foreground CLI messages with Mnemonikon."""
+"""Optional exchange of verified foreground user messages with Mnemonikon."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import time
 
 from .local_client import LocalClient, ServiceError, pending_db
 from .shared_context import MARKER, recall_context
+from .memory_tools import TOOLS, call_tool
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +22,23 @@ def configured_bridge(ctx, engine):
         return None
     try:
         config = settings("mnemonikon", None)
-        if not isinstance(config, dict) or config.get("share_cli") is not True:
+        if not isinstance(config, dict):
             return None
-        projects = config["projects"]
-        if not isinstance(projects, list) or not projects or not all(
-            isinstance(path, str) and Path(path).is_absolute() for path in projects
+        cli = config.get("share_cli") is True
+        owners = config.get("gateway_owners", {})
+        if not cli and not owners:
+            return None
+        if not isinstance(owners, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in owners.items()
         ):
             raise ValueError()
+        full = config.get("full_profile") is True
+        projects = config.get("projects", [])
+        if (not isinstance(projects, list) or bool(projects) == full
+                or not all(isinstance(p, str) and Path(p).is_absolute() for p in projects)):
+            raise ValueError()
         client = LocalClient(config.get("home", "~/.mnemonikon"), config["profile"], timeout=1.5)
-        return HermesBridge(client, set(projects), engine._store)
+        return HermesBridge(client, set(projects), engine._store, cli=cli, owners=owners, full=full)
     except Exception:
         logger.warning("Mnemonikon sharing disabled due to invalid settings")
         return None
@@ -39,16 +48,18 @@ def _digest(*values):
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 
-def _eligible(engine, payload):
-    session = payload.get("session_id")
-    turn = payload.get("turn_id")
-    return (isinstance(session, str) and 0 < len(session) <= 512
-            and isinstance(turn, str) and 0 < len(turn) <= 512
-            and not payload.get("parent_session_id") and not payload.get("side_question_token")
-            and payload.get("platform") == engine.current_session_platform == "cli"
-            and session == engine.bound_session_id == engine.current_session_id
-            and not engine.side_channel_active and not engine.current_session_ignored
-            and not engine.current_session_stateless)
+def _gateway_owner(engine, expected):
+    # A global environment fallback could identify a different concurrent chat.
+    try:
+        from gateway.session_context import bound_session_env as bound
+
+        return (bound("HERMES_SESSION_PLATFORM") == engine.current_session_platform
+                and bound("HERMES_SESSION_ID") == engine.bound_session_id
+                and bound("HERMES_SESSION_CHAT_TYPE") == "dm"
+                and bound("HERMES_SESSION_USER_ID") == expected
+                and not bound("HERMES_CRON_SESSION"))
+    except Exception:
+        return False
 
 
 def _identity(row):
@@ -59,17 +70,52 @@ def _identity(row):
 class HermesBridge:
     """One bridge per plugin registration. Clones must share the original store."""
 
-    def __init__(self, client, projects, store):
+    def __init__(self, client, projects, store, *, cli=True, owners=None, full=False):
         self.client = client
         self.projects = projects
         self.store = store
-        self.adapter = "hermes-" + _digest(str(Path(store.db_path).absolute()), sorted(projects))[:24]
+        self.cli = cli
+        self.owners = owners or {}
+        self.full = full
+        self.adapter = "hermes-" + _digest(str(Path(store.db_path).absolute()), sorted(projects),
+                                           cli, sorted(self.owners.items()), full)[:24]
         self.started = {}
         self.lock = threading.Lock()
 
+    def _allowed(self, engine):
+        if (engine._store is not self.store or not engine.bound_session_id
+                or engine.bound_session_id != engine.current_session_id or engine.side_channel_active
+                or engine.current_session_ignored or engine.current_session_stateless):
+            return False
+        platform = engine.current_session_platform
+        if platform == "cli":
+            return self.cli
+        owner = self.owners.get(platform)
+        return bool(owner and _gateway_owner(engine, owner))
+
+    def _eligible(self, engine, payload):
+        session = payload.get("session_id")
+        turn = payload.get("turn_id")
+        return (isinstance(session, str) and 0 < len(session) <= 512
+                and isinstance(turn, str) and 0 < len(turn) <= 512
+                and not payload.get("parent_session_id") and not payload.get("side_question_token")
+                and payload.get("platform") == engine.current_session_platform
+                and session == engine.bound_session_id and self._allowed(engine))
+
+    def tool(self, engine, name, args):
+        try:
+            with self.lock:
+                active = any(session == engine.bound_session_id and info[2] == id(engine)
+                             for (session, _), info in self.started.items())
+            if self.full and active and self._allowed(engine) and name in TOOLS:
+                return json.dumps(call_tool(self.client, name, args), ensure_ascii=False)
+        except Exception:
+            pass
+        return json.dumps({"error": "shared_history_unavailable"})
+
     def before(self, engine, payload, baseline):
         try:
-            if engine._store is not self.store or not _eligible(engine, payload):
+            if not self._eligible(engine, payload):
                 return baseline
             question = payload.get("user_message")
             if not isinstance(question, str) or not question.strip() or MARKER in question:
@@ -79,7 +125,7 @@ class HermesBridge:
             with self.lock:
                 if len(self.started) >= 128:
                     self.started.pop(next(iter(self.started)))
-                self.started[key] = (_digest(question), tail[0]["store_id"] if tail else 0)
+                self.started[key] = (_digest(question), tail[0]["store_id"] if tail else 0, id(engine))
             context = recall_context(self.client, self.projects, question)
             if context:
                 return dict(baseline, context="\n\n".join(filter(None, (baseline.get("context"), context))))
@@ -92,7 +138,7 @@ class HermesBridge:
             key = (payload.get("session_id"), payload.get("turn_id"))
             with self.lock:
                 start = self.started.pop(key, None)
-            if not start or engine._store is not self.store or not _eligible(engine, payload):
+            if not start or start[2] != id(engine) or not self._eligible(engine, payload):
                 return
             question, answer = payload.get("user_message"), payload.get("assistant_response")
             if start[0] != _digest(question):
@@ -116,11 +162,11 @@ class HermesBridge:
             if not current or current[-1]["role"] != "user":
                 logger.warning("Mnemonikon skipped a turn without a verified user row")
                 return
-            self.sync(key[1], reversed(current))
+            self.sync(key[1], reversed(current), engine.current_session_platform)
         except Exception:
             logger.warning("Mnemonikon sharing incomplete. Check the service and pending queue")
 
-    def sync(self, turn, rows):
+    def sync(self, turn, rows, platform):
         with pending_db(self.client, self.adapter) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS pending (
@@ -129,7 +175,7 @@ class HermesBridge:
             """)
             for row in rows:
                 text = row["content"]
-                if (row["source"] == "cli" and isinstance(text, str) and text.strip()
+                if (row["source"] == platform and isinstance(text, str) and text.strip()
                         and len(text) <= 200_000 and MARKER not in text):
                     db.execute("INSERT OR IGNORE INTO pending(store_id,turn,fingerprint) VALUES (?,?,?)",
                                (row["store_id"], turn, _identity(row)))

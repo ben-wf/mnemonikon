@@ -101,8 +101,8 @@ def _prepare_index(core, config):
 
 
 class ProfileService:
-    def __init__(self, core: MemoryCore, profile: str, config: LCMConfig):
-        self.items = ArchiveItems(core)
+    def __init__(self, core: MemoryCore, profile: str, config: LCMConfig, *, ledger_history=False):
+        self.items = ArchiveItems(core, ledger_history=ledger_history)
         self.profile = profile
         self.config = config
         self.serial = asyncio.Lock()
@@ -231,7 +231,7 @@ class ProfileService:
                 await worker
 
 
-async def serve(home, profile, e5_home=None):
+async def serve(home, profile, e5_home=None, *, ledger_history=False):
     loop = asyncio.get_running_loop()
     shutdown = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -252,19 +252,22 @@ async def serve(home, profile, e5_home=None):
                     # MemoryCore owns a profile-specific copy of the settings.
                     core._config._local_e5_runtime = config._local_e5_runtime = runtime
                     core._config.embedding_query_timeout_s = 1.0
-                await ProfileService(core, profile, config).run(sock, shutdown)
+                service = ProfileService(core, profile, config, ledger_history=ledger_history)
+                await service.run(sock, shutdown)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
 
 
-def launch_agent(home, profile, e5_home=None):
+def launch_agent(home, profile, e5_home=None, *, ledger_history=False):
     """Render a user LaunchAgent for this checkout, without installing it."""
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
         raise ServiceError("checkout_must_be_named_mnemonikon")
     args = [sys.executable, "-B", "-m", "mnemonikon.service", "serve",
             "--home", str(home), "--profile", profile]
+    if ledger_history:
+        args.append("--ledger-history")
     if e5_home:
         args += ["--e5-home", str(Path(e5_home).expanduser().absolute())]
     return plistlib.dumps({
@@ -279,6 +282,8 @@ def main():
     parser.add_argument("command", choices=["serve", "status", "launch-agent"])
     parser.add_argument("--home", default="~/.mnemonikon")
     parser.add_argument("--profile", default="default")
+    parser.add_argument("--ledger-history", action="store_true",
+                        help="identify native rows in a migrated Ledger archive as Hermes history")
     parser.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
     args = parser.parse_args()
     home = Path(args.home).expanduser().absolute()
@@ -287,10 +292,10 @@ def main():
         if args.command == "status":
             print(json.dumps(LocalClient(home, args.profile).request("status")))
         elif args.command == "launch-agent":
-            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home))
+            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, ledger_history=args.ledger_history))
         else:
             os.umask(0o077)
-            asyncio.run(serve(home, args.profile, args.e5_home))
+            asyncio.run(serve(home, args.profile, args.e5_home, ledger_history=args.ledger_history))
     except ServiceError as exc:
         parser.exit(1, f"Mnemonikon: {exc}\n")
     except (OSError, ValueError) as exc:

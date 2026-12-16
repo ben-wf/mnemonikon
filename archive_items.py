@@ -37,7 +37,8 @@ def _identity(value):
 class ArchiveItems:
     """Single-writer operations. Only the service opts into this additional table."""
 
-    def __init__(self, core: MemoryCore):
+    def __init__(self, core: MemoryCore, *, ledger_history=False):
+        self.ledger_history = ledger_history
         self.core = core
         self.store = core._storage.messages
         with self.store.write_transaction() as db:
@@ -122,6 +123,13 @@ class ArchiveItems:
             origin.update(thread_id=record[0], turn_id=record[1], item_id=record[2])
             if record[4] is not None:
                 origin["project"] = record[4]
+        elif self.ledger_history:
+            # Native Ledger rows predate receipts and carry a platform in
+            # source. Never manufacture a turn ID from a timestamp or position.
+            origin.update(source="hermes", platform=row["source"],
+                          thread_id=row["session_id"], item_id=str(row["store_id"]))
+        else:
+            return None
         return origin
 
     def fetch(self, *, ref, offset=0, limit=4000):
@@ -131,12 +139,15 @@ class ArchiveItems:
         if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= 16000:
             raise ItemError("invalid_request")
         row = self.core.message(int(match[2]))
-        if not row or self._reference(row) != ref:
+        if not row or row["role"] not in ("user", "assistant") or self._reference(row) != ref:
             raise ItemError("stale_reference")
         text = row["content"] or ""
         if offset > len(text):
             raise ItemError("invalid_request")
-        return {"ref": ref, "origin": self._origin(row), "offset": offset,
+        origin = self._origin(row)
+        if origin is None:
+            raise ItemError("stale_reference")
+        return {"ref": ref, "origin": origin, "offset": offset,
                 "content": text[offset:offset + limit], "total_chars": len(text)}
 
     def recall(self, *, query, limit=6):
@@ -152,9 +163,13 @@ class ArchiveItems:
             start = hit["content_offset"]
             end = start + hit["content_returned_chars"]
             excerpt = hit.get("content", hit.get("snippet"))
-            if not row or not excerpt or (row["content"] or "")[start:end] != excerpt:
+            if (not row or row["role"] not in ("user", "assistant") or not excerpt
+                    or (row["content"] or "")[start:end] != excerpt):
                 continue
-            hits.append({"ref": self._reference(row), "origin": self._origin(row),
+            origin = self._origin(row)
+            if origin is None:
+                continue
+            hits.append({"ref": self._reference(row), "origin": origin,
                          "offset": start, "content": excerpt, "arms": hit["arms"]})
         return {"hits": hits, "coverage": result["provenance"]["coverage"],
                 "degraded": result.get("degraded", False)}

@@ -428,6 +428,11 @@ def _register(ctx):
     if bridge and bridge.full:
         engine._mnemonikon_bridge = bridge
     ctx.register_context_engine(engine)
+    if bridge and bridge.desktop_sync_after is not None:
+        from .desktop_follow import start as start_desktop_follow
+        engine._desktop_follow_stop = start_desktop_follow(
+            bridge, engine._hermes_home, bridge.desktop_sync_after,
+        )
     if (config.embeddings_enabled and config.embedding_auto_index
             and config.embedding_provider == "local-e5" and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following

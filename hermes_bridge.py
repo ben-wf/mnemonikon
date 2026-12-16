@@ -39,8 +39,12 @@ def configured_bridge(ctx, engine):
                 or not all(isinstance(p, str) and Path(p).is_absolute() for p in projects)):
             raise ValueError()
         client = LocalClient(config.get("home", "~/.mnemonikon"), config["profile"], timeout=1.5)
-        return HermesBridge(client, set(projects), engine._store, cli=cli, desktop=desktop,
-                            owners=owners, full=full)
+        bridge = HermesBridge(client, set(projects), engine._store, cli=cli, desktop=desktop,
+                              owners=owners, full=full)
+        after = config.get("desktop_sync_after")
+        if desktop and full and type(after) is int and 0 <= after < 2**63:
+            bridge.desktop_sync_after = after
+        return bridge
     except Exception:
         logger.warning("Mnemonikon sharing disabled due to invalid settings")
         return None
@@ -73,7 +77,19 @@ def _local_desktop():
         from hermes_cli.process_identity import serves_local_desktop_now
         from hermes_cli.plugin_session import turn_origin
 
-        return serves_local_desktop_now() and not turn_origin()
+        if turn_origin():
+            return False
+        if serves_local_desktop_now():
+            return True
+        # The async ingress path can lack the outer activity marker. The
+        # runner also binds its gateway-owned creation policy to this turn.
+        from gateway.session_policy import active_policy
+
+        policy = active_policy()
+        return bool(policy and policy.source == "gui" and policy.platform == "desktop"
+                    and not policy.safe_mode and not policy.ignore_user_config
+                    and any(json.loads(raw).get("desktop_local") is True
+                            for raw in (policy.config_json, policy.request_json)))
     except Exception:
         return False
 
@@ -108,6 +124,7 @@ class HermesBridge:
         self.store = store
         self.cli = cli
         self.desktop = desktop
+        self.desktop_sync_after = None
         self.owners = owners or {}
         self.full = full
         self.adapter = "hermes-" + _digest(str(Path(store.db_path).absolute()), sorted(projects),
@@ -179,6 +196,9 @@ class HermesBridge:
             # Hermes can grant a lease for a future side question on the main turn's
             # post hook. Actual side channels are excluded by _allowed and before.
             if not start or start[2] != id(engine) or not self._eligible(engine, payload, finishing=True):
+                return
+            if engine.current_session_platform == "desktop" and self.desktop_sync_after is not None:
+                # The receipt follower owns delivery, including turns missed by the hook.
                 return
             question, answer = payload.get("user_message"), payload.get("assistant_response")
             if start[0] != _digest(question):

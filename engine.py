@@ -6771,6 +6771,9 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
     # -- Lifecycle ---------------------------------------------------------
 
     def shutdown(self):
+        desktop_stop = getattr(self, "_desktop_follow_stop", None)
+        if desktop_stop is not None:
+            desktop_stop.set()
         stop = getattr(self, "_embedding_follow_stop", None)
         if stop is not None:
             stop.set()

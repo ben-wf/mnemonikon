@@ -1,0 +1,157 @@
+"""Reconcile local Desktop turns from protected LCM rows and Hermes delivery metadata."""
+
+from contextlib import closing
+import logging
+from pathlib import Path
+import sqlite3
+import threading
+import time
+
+from .local_client import pending_db, ServiceError
+from .packed_archive import physical_messages
+from .shared_context import MARKER
+
+logger = logging.getLogger(__name__)
+
+
+def _reader(path):
+    return sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True, timeout=.5)
+
+
+def _admission(state, session, stamp):
+    # The gateway writes the native ticket marker into the creation policy.
+    # A client label by itself gives no access. Never select host chat bodies.
+    candidates = state.execute("""
+        SELECT m.id, a.admission_id, a.status, a.outcome
+        FROM messages m JOIN sessions s ON s.id=m.session_id
+        JOIN session_admissions a ON a.target_session_id=m.session_id
+          AND a.admission_id=m.platform_message_id
+        JOIN state_meta p ON p.key='gateway.local_policy.v1:' || m.session_id
+        WHERE m.session_id=? AND m.role='user' AND m.timestamp=? AND m.active=1
+          AND m.display_kind IS NULL AND s.parent_session_id IS NULL
+          AND s.created_source IN ('gui','desktop')
+          AND json_extract(p.value,'$.policy.source')='gui'
+          AND json_extract(p.value,'$.policy.platform')='desktop'
+          AND json_extract(p.value,'$.policy.safe_mode') IS 0
+          AND json_extract(p.value,'$.policy.ignore_user_config') IS 0
+          AND (json_type(json_extract(p.value,'$.policy.config_json'),'$.desktop_local')='true'
+            OR json_type(json_extract(p.value,'$.policy.request_json'),'$.desktop_local')='true')
+          AND json_extract(a.payload_json,'$.surface_v1.client.kind')='desktop'
+        LIMIT 2
+    """, (session, stamp)).fetchall()
+    if len(candidates) != 1:
+        return None
+    start, turn, status, outcome = candidates[0]
+    if status != "terminal":
+        return ()
+    if outcome != "completed" or not turn:
+        return None
+    # Require a final assistant reply before the next user message, not an
+    # intermediate tool request. Its exact host timestamp must survive in LCM.
+    answer = state.execute("""
+        SELECT timestamp, finish_reason, display_kind, tool_calls IS NULL
+        FROM messages WHERE session_id=? AND id>? AND active=1 AND role='assistant'
+        AND id<COALESCE((SELECT MIN(id) FROM messages WHERE session_id=?
+                         AND id>? AND role='user'), 9223372036854775807)
+        ORDER BY id DESC LIMIT 1
+    """, (session, start, session, start)).fetchone()
+    if not answer or answer[1] not in ("stop", "end_turn") or answer[2] is not None or not answer[3]:
+        return None
+    return turn, answer[0]
+
+
+def _deliver(db, table, state, client, key):
+    user = db.execute(f"""SELECT session_id, observed_at FROM {table}
+        WHERE store_id=? AND source='desktop' AND role='user'
+          AND observed_at_source='host_message_timestamp'""", (key,)).fetchone()
+    if not user:
+        return "excluded"
+    session, stamp = user
+    pair = _admission(state, session, stamp)
+    if pair is None:
+        return "excluded"
+    if not pair:
+        return "waiting"
+    turn, end = pair
+    ids = db.execute(f"""SELECT store_id FROM {table}
+        WHERE session_id=? AND source='desktop' AND store_id>? AND role='assistant'
+          AND observed_at=? AND observed_at_source='host_message_timestamp'
+          AND tool_calls IS NULL
+          AND store_id<COALESCE((SELECT MIN(store_id) FROM {table}
+              WHERE session_id=? AND store_id>? AND role='user'),9223372036854775807)
+        LIMIT 2""", (session, key, end, session, key)).fetchall()
+    if not ids:
+        return "waiting"
+    if len(ids) != 1:
+        return "excluded"
+    rows = db.execute(f"""SELECT store_id,role,content,observed_at FROM {table}
+        WHERE session_id=? AND store_id IN (?,?) AND source='desktop'
+          AND tool_calls IS NULL ORDER BY store_id""", (session, key, ids[0][0])).fetchall()
+    if ([(r[1], r[3]) for r in rows] != [("user", stamp), ("assistant", end)]
+            or any(not isinstance(r[2], str) or not r[2].strip() or MARKER in r[2]
+                   or len(r[2]) > 200_000 for r in rows)):
+        return "excluded"
+    for item, role, content, timestamp in rows:
+        client.request("ingest", source="hermes", thread_id=session, turn_id=turn,
+                       item_id=str(item), role=role, timestamp=timestamp, content=content)
+    return "delivered"
+
+
+def reconcile(bridge, home, after):
+    """Keep only archive keys and retry times off the two read-only sources."""
+    with (pending_db(bridge.client, bridge.desktop_adapter) as q,
+          closing(_reader(bridge.store.db_path)) as db,
+          closing(_reader(Path(home) / "state.db")) as state):
+        q.execute("CREATE TABLE IF NOT EXISTS desktop_cursor (slot INTEGER PRIMARY KEY, last_id INTEGER)")
+        q.execute("""CREATE TABLE IF NOT EXISTS desktop_work (
+            key INTEGER PRIMARY KEY, since INTEGER, due INTEGER, blocked INTEGER DEFAULT 0)""")
+        table = physical_messages(db)
+        q.execute("BEGIN IMMEDIATE")
+        row = q.execute("SELECT last_id FROM desktop_cursor WHERE slot=1").fetchone()
+        cursor = max(after, row[0] if row else after)
+        batch = db.execute(f"""SELECT store_id,source,role FROM {table}
+            WHERE store_id>? ORDER BY store_id LIMIT 512""", (cursor,)).fetchall()
+        now = int(time.time())
+        if batch:
+            q.executemany("INSERT OR IGNORE INTO desktop_work(key,since,due) VALUES(?,?,0)",
+                          [(i, now) for i, source, role in batch if source == "desktop" and role == "user"])
+            q.execute("INSERT OR REPLACE INTO desktop_cursor VALUES(1,?)", (batch[-1][0],))
+        q.commit()
+        tasks = q.execute("""SELECT key,since FROM desktop_work
+            WHERE key>? AND blocked=0 AND due<=? ORDER BY due,key LIMIT 16""", (after, now)).fetchall()
+        for key, since in tasks:
+            # No transaction across the socket. Service receipts deduplicate
+            # concurrent Hermes processes and retry after either message.
+            try:
+                status = _deliver(db, table, state, bridge.client, key)
+            except ServiceError as exc:
+                if str(exc) not in {"item_conflict", "stale_reference", "invalid_request"}:
+                    raise
+                status = "blocked"
+            if status == "blocked" or (status == "waiting" and now - since > 86400):
+                q.execute("UPDATE desktop_work SET blocked=1 WHERE key=?", (key,))
+                logger.warning("Mnemonikon Desktop delivery requires review")
+            elif status == "waiting":
+                q.execute("UPDATE desktop_work SET due=? WHERE key=?", (now+4, key))
+            else:
+                q.execute("DELETE FROM desktop_work WHERE key=?", (key,))
+        return len(batch) == 512 or len(tasks) == 16
+
+
+def start(bridge, home, after):
+    stop = threading.Event()
+
+    def run():
+        failed = False
+        while not stop.is_set():
+            try:
+                more = reconcile(bridge, home, after)
+                failed = False
+            except Exception:
+                if not failed:
+                    logger.warning("Mnemonikon Desktop reconciliation deferred")
+                failed, more = True, False
+            stop.wait(.1 if more else 4)
+
+    threading.Thread(target=run, daemon=True, name="mnemonikon-desktop").start()
+    return stop

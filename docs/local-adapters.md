@@ -223,6 +223,31 @@ of `share_cli`. The plugin checks Hermes' native local Desktop marker on each
 operation. Remote clients and hosts without this signal are excluded.
 Open a fresh local Desktop chat after a gateway restart to test both directions.
 
+### Durable Desktop delivery
+
+For a private full profile with `share_desktop: true`, set the optional
+`desktop_sync_after` in the same settings block to the last native LCM
+`store_id` already covered. This is an exclusive lower bound. Read it from
+the native archive at the migration cutover. Changing it later does not
+rewind the saved cursor. The setting selects delivery by completed Hermes
+admissions in place of delivery by the post hook for Desktop alone.
+Prompt recall and explicit tools continue to run on the foreground turn.
+
+The plugin checks for new rows every four seconds. It opens both native
+databases read-only. The main profile's `state.db` supplies only metadata,
+including the gateway-issued local Desktop flag, the submission and its
+outcome, and the original timestamps. Only a verified pair of user input and
+final assistant text from the protected LCM archive is eligible. A missing
+creation receipt, remote session, failed submission or tool call cannot
+authorize an export. The service uses the admission ID as the turn ID and
+each native store ID as the item ID. Retries reuse these identities.
+A private SQLite queue stores the scan position, pending row keys and retry
+times. Incomplete pairs still waiting after a day are marked blocked for
+review. A host schema change may defer delivery. Check the gateway log for
+`Mnemonikon Desktop reconciliation deferred` and the queue for blocked keys.
+Removing the setting and restarting restores hook-only delivery. Disabling
+`share_desktop` and restarting stops both paths.
+
 A matching question may have an attached `reply` with its own source reference.
 Only receipts in the same source, thread, turn and project qualify. Historical
 rows without turn receipts cannot infer a reply from adjacency.

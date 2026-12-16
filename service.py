@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import errno
 import fcntl
 import json
@@ -229,7 +229,19 @@ async def serve(home, profile, e5_home=None):
     try:
         config = _settings(e5_home)
         with _listener(home, profile) as (directory, sock):
-            with MemoryCore(directory, config=config) as core:
+            with MemoryCore(directory, config=config) as core, ExitStack() as cleanup:
+                if e5_home:
+                    from .e5_runtime import E5Runtime
+                    from .embedding_provider import EmbeddingProviderError
+
+                    runtime = cleanup.enter_context(closing(E5Runtime(config)))
+                    try:
+                        await asyncio.to_thread(runtime.request, None, 60)
+                    except EmbeddingProviderError:
+                        raise ServiceError("local_e5_start_failed") from None
+                    # MemoryCore owns a profile-specific copy of the settings.
+                    core._config._local_e5_runtime = config._local_e5_runtime = runtime
+                    core._config.embedding_query_timeout_s = 1.0
                 await ProfileService(core, profile, config).run(sock, shutdown)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):

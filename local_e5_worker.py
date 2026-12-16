@@ -1,4 +1,4 @@
-"""One offline E5 request in a disposable process; stdin/stdout are JSON."""
+"""Offline E5 inference. The service can opt into a persistent JSON stream."""
 from __future__ import annotations
 
 import fcntl
@@ -45,23 +45,17 @@ def _texts_for_request(job, requested_at):
         yield text
 
 
-def main():
-    directory = Path(sys.argv[1]).resolve(strict=True)
-    job = json.load(sys.stdin)
-    requested_at = time.monotonic()
-    lockdir = Path.home() / ".cache" / "hermes-local-e5"
-    lockdir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (lockdir / "worker.lock").open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
-                          HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
-        import numpy as np
-        import torch
-        from transformers import AutoModel, AutoTokenizer
+def _encoder(directory):
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+                      HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
+    import numpy as np
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+    torch.set_num_threads(2)
+    tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
+    model = AutoModel.from_pretrained(directory, local_files_only=True, use_safetensors=True).eval()
 
-        torch.set_num_threads(2)
-        tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
-        model = AutoModel.from_pretrained(directory, local_files_only=True, use_safetensors=True).eval()
+    def encode(job, requested_at):
         prefix = {"query": "query: ", "document": "passage: "}[job["kind"]]
         results = []
         with torch.inference_mode():
@@ -78,7 +72,37 @@ def main():
                 mean = np.mean([p[2] for p in parts], axis=0)
                 results.append({"mean": (mean / np.linalg.norm(mean)).tolist(),
                                 "spans": parts if job["kind"] == "document" else []})
-        json.dump(results, sys.stdout, allow_nan=False)
+        return results
+
+    return encode
+
+
+def main():
+    directory = Path(sys.argv[1]).resolve(strict=True)
+    stream = sys.argv[2:] == ["--stream"]
+    if not stream:
+        job = json.load(sys.stdin)
+        requested_at = time.monotonic()
+    lockdir = Path.home() / ".cache" / "hermes-local-e5"
+    lockdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (lockdir / "worker.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        encode = _encoder(directory)
+        if not stream:
+            json.dump(encode(job, requested_at), sys.stdout, allow_nan=False)
+            return
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        print('{"ready":true}', flush=True)
+        for line in sys.stdin:
+            job = json.loads(line)
+            requested_at = time.monotonic()
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                result = encode(job, requested_at)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            print(json.dumps(result, allow_nan=False), flush=True)
+            del job, result, line
 
 
 if __name__ == "__main__":

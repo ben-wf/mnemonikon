@@ -93,6 +93,15 @@ and model at `PATH/cache/lcm-e5/model`. Use a trusted worker directory.
 The service expects multilingual-e5-small with 384 dimensions. It does not
 download models. It rejects incompatible active profiles.
 
+A service started with E5 loads the offline model once before accepting
+requests. Allow time for this startup. Both query and indexing requests
+use the same subprocess. It releases the model lock while idle and closes
+with the service. Each separately running E5 profile requires memory for
+its own model. Interactive embeddings have a one-second budget so a busy
+worker can fall back to full text within the prompt hook timeout. Inspect
+the hit arms and coverage to distinguish the two paths. The original
+Hermes plugin still uses disposable workers when running independently.
+
 On first enrollment the service includes existing messages in its own archive.
 Subsequent runs resume the saved cursor. Ingestion wakes the background indexer.
 Status reports pending message rows, distinct messages with active chunks and

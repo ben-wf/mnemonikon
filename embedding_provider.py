@@ -1533,6 +1533,7 @@ class LocalE5Provider:
         self.model_id = model
         self.timeout = timeout
         home = Path(home).expanduser() if home else hermes_profile_home()
+        self.runtime = None
         self.python = home / "tools/lcm-e5/venv/bin/python"
         self.model_dir = home / "cache/lcm-e5/model"
 
@@ -1541,6 +1542,8 @@ class LocalE5Provider:
         job = {"texts": texts, "kind": kind}
         if slice_seconds is not None:
             job.update(slice_seconds=slice_seconds, soft_timeout=timeout * 0.75)
+        if self.runtime is not None:
+            return self.runtime.request(job, timeout)
         try:
             completed = subprocess.run(
                 [str(self.python), "-I", "-B", str(worker), str(self.model_dir)],
@@ -1816,7 +1819,9 @@ def resolve_provider(
             ),
         )
     if provider == "local-e5":
-        return LocalE5Provider(model, timeout, home=getattr(config, "local_e5_home", ""))
+        local = LocalE5Provider(model, timeout, home=getattr(config, "local_e5_home", ""))
+        local.runtime = getattr(config, "_local_e5_runtime", None)
+        return local
     if provider == "ollama":
         return OllamaProvider(
             model,

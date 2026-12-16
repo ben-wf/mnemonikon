@@ -92,3 +92,27 @@ def test_gateway_requires_bound_owner_and_rechecks_after_switch(tmp_path, monkey
         assert allowed()
         bridge.after(engine, event)
         assert not allowed()
+
+
+def test_email_access_follows_current_hermes_profile(monkeypatch):
+    from hermes_lcm.hermes_bridge import _gateway_owner
+
+    engine = SimpleNamespace(current_session_platform="email", bound_session_id="owner-test")
+    values = {"HERMES_SESSION_PLATFORM": "email", "HERMES_SESSION_ID": "owner-test",
+              "HERMES_SESSION_USER_ID": "one@example.org", "HERMES_SESSION_CHAT_TYPE": "dm"}
+    monkeypatch.setitem(sys.modules, "gateway", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
+        bound_session_env=lambda key: values.get(key, "")))
+    monkeypatch.setitem(sys.modules, "gateway.platforms", SimpleNamespace())
+    scope = {"EMAIL_ALLOWED_USERS": "two@example.org, ONE@example.org"}
+    adapter = SimpleNamespace(get_scoped_secret=scope.get, decode_json_list_literal=lambda value: (
+        json.loads(value) if value.startswith("[") else value))
+    monkeypatch.setitem(sys.modules, "gateway.platforms._shared", adapter)
+    assert _gateway_owner(engine, "hermes-allowlist")
+    scope["EMAIL_ALLOWED_USERS"] = '["two@example.org", "three@example.org"]'
+    assert not _gateway_owner(engine, "hermes-allowlist")
+    values["HERMES_SESSION_USER_ID"] = "three@example.org"
+    assert _gateway_owner(engine, "hermes-allowlist")
+    for value in ("*", "", "missing@example.org", "[invalid"):
+        scope["EMAIL_ALLOWED_USERS"] = value
+        assert not _gateway_owner(engine, "hermes-allowlist")

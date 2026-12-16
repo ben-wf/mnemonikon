@@ -48,16 +48,35 @@ def _digest(*values):
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 
+def _listed_email(user):
+    """Use the host profile's current explicit email senders. Never expand a wildcard."""
+    from gateway.platforms._shared import decode_json_list_literal, get_scoped_secret
+
+    if not user or not user.isascii() or user.count("@") != 1:
+        return False
+    raw = decode_json_list_literal(get_scoped_secret("EMAIL_ALLOWED_USERS", ""))
+    if isinstance(raw, str):
+        if raw.lstrip().startswith("["):
+            return False
+        raw = raw.split(",")
+    return isinstance(raw, list) and any(
+        isinstance(value, str) and value.isascii() and value.strip().lower() == user.lower()
+        for value in raw
+    )
+
+
 def _gateway_owner(engine, expected):
     # A global environment fallback could identify a different concurrent chat.
     try:
         from gateway.session_context import bound_session_env as bound
 
+        user = bound("HERMES_SESSION_USER_ID")
+        dynamic = engine.current_session_platform == "email" and expected == "hermes-allowlist"
         return (bound("HERMES_SESSION_PLATFORM") == engine.current_session_platform
                 and bound("HERMES_SESSION_ID") == engine.bound_session_id
                 and bound("HERMES_SESSION_CHAT_TYPE") == "dm"
-                and bound("HERMES_SESSION_USER_ID") == expected
-                and not bound("HERMES_CRON_SESSION"))
+                and not bound("HERMES_CRON_SESSION")
+                and (_listed_email(user) if dynamic else user == expected))
     except Exception:
         return False
 

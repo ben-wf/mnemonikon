@@ -197,7 +197,11 @@ cwd = "/Users/example/GitHub"
 4. For Hermes, use the native plugin settings below in place of the
    project-scoped settings. Do not register an unrestricted MCP server
    in a gateway. Omit the optional `gateway_owners` mapping for CLI only.
-   Replace the placeholder with the platform's exact stable user ID.
+   For email, the reserved value `hermes-allowlist` uses the Hermes email
+   adapter’s explicit `EMAIL_ALLOWED_USERS` in the active profile. It does
+   not grant access via wildcards or the global gateway list. Changes to
+   the Hermes list also change who can search this entire archive. For
+   other platforms supply one exact stable user ID per platform.
 
 ```yaml
 plugins:
@@ -209,7 +213,7 @@ plugins:
           profile: demo
           full_profile: true
           gateway_owners:
-            telegram: "OWNER_USER_ID"
+            email: hermes-allowlist
 ```
 
 The Hermes adapter checks the active foreground engine and the host's

@@ -28,12 +28,21 @@ def recall_context(client, projects, prompt, *, codex_thread=None):
         # Nearest neighbours alone always return *something*, even for unrelated prompts.
         if MARKER in text or not terms.intersection(re.findall(r"[^\W_]{5,}", text.casefold())):
             continue
-        quote = json.dumps(dict(source=source, role=origin["role"], ref=hit["ref"],
-                                offset=hit["offset"], observed_at=origin.get("observed_at"),
-                                text=text), ensure_ascii=False)
-        quote = quote.replace("<", "\\u003c").replace(">", "\\u003e")
-        if len(quote) <= 740:
-            excerpts.append(quote)
+        for part in (hit, hit.get("reply")):
+            if not part or len(excerpts) == 3 or MARKER in part["content"]:
+                continue
+            other = part["origin"]
+            if part is not hit and (
+                not origin.get("turn_id") or other.get("role") != "assistant"
+                or any(other.get(k) != origin.get(k) for k in ("source", "thread_id", "turn_id", "project"))
+            ):
+                continue
+            quote = json.dumps(dict(source=source, role=other["role"], ref=part["ref"],
+                                    offset=part["offset"], observed_at=other.get("observed_at"),
+                                    text=part["content"][:480]), ensure_ascii=False)
+            quote = quote.replace("<", "\\u003c").replace(">", "\\u003e")
+            if len(quote) <= 740 and quote not in excerpts:
+                excerpts.append(quote)
         if len(excerpts) == 3:
             break
     if not excerpts:

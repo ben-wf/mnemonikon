@@ -25,8 +25,9 @@ def configured_bridge(ctx, engine):
         if not isinstance(config, dict):
             return None
         cli = config.get("share_cli") is True
+        desktop = config.get("share_desktop") is True
         owners = config.get("gateway_owners", {})
-        if not cli and not owners:
+        if not cli and not desktop and not owners:
             return None
         if not isinstance(owners, dict) or not all(
             isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in owners.items()
@@ -38,7 +39,8 @@ def configured_bridge(ctx, engine):
                 or not all(isinstance(p, str) and Path(p).is_absolute() for p in projects)):
             raise ValueError()
         client = LocalClient(config.get("home", "~/.mnemonikon"), config["profile"], timeout=1.5)
-        return HermesBridge(client, set(projects), engine._store, cli=cli, owners=owners, full=full)
+        return HermesBridge(client, set(projects), engine._store, cli=cli, desktop=desktop,
+                            owners=owners, full=full)
     except Exception:
         logger.warning("Mnemonikon sharing disabled due to invalid settings")
         return None
@@ -65,6 +67,17 @@ def _listed_email(user):
     )
 
 
+def _local_desktop():
+    """Require the gateway's task-local native Desktop proof, never a surface label alone."""
+    try:
+        from hermes_cli.process_identity import serves_local_desktop_now
+        from hermes_cli.plugin_session import turn_origin
+
+        return serves_local_desktop_now() and not turn_origin()
+    except Exception:
+        return False
+
+
 def _gateway_owner(engine, expected):
     # A global environment fallback could identify a different concurrent chat.
     try:
@@ -89,15 +102,19 @@ def _identity(row):
 class HermesBridge:
     """One bridge per plugin registration. Clones must share the original store."""
 
-    def __init__(self, client, projects, store, *, cli=True, owners=None, full=False):
+    def __init__(self, client, projects, store, *, cli=True, desktop=False, owners=None, full=False):
         self.client = client
         self.projects = projects
         self.store = store
         self.cli = cli
+        self.desktop = desktop
         self.owners = owners or {}
         self.full = full
         self.adapter = "hermes-" + _digest(str(Path(store.db_path).absolute()), sorted(projects),
                                            cli, sorted(self.owners.items()), full)[:24]
+        # Adding Desktop must not strand another platform's retry queue or
+        # let a different platform flush it after consent changes.
+        self.desktop_adapter = "desktop-" + self.adapter.removeprefix("hermes-")
         self.started = {}
         self.lock = threading.Lock()
 
@@ -109,15 +126,17 @@ class HermesBridge:
         platform = engine.current_session_platform
         if platform == "cli":
             return self.cli
+        if platform == "desktop":
+            return self.desktop and _local_desktop()
         owner = self.owners.get(platform)
         return bool(owner and _gateway_owner(engine, owner))
 
-    def _eligible(self, engine, payload):
+    def _eligible(self, engine, payload, *, finishing=False):
         session = payload.get("session_id")
         turn = payload.get("turn_id")
         return (isinstance(session, str) and 0 < len(session) <= 512
                 and isinstance(turn, str) and 0 < len(turn) <= 512
-                and not payload.get("parent_session_id") and not payload.get("side_question_token")
+                and not payload.get("parent_session_id") and (finishing or not payload.get("side_question_token"))
                 and payload.get("platform") == engine.current_session_platform
                 and session == engine.bound_session_id and self._allowed(engine))
 
@@ -157,7 +176,9 @@ class HermesBridge:
             key = (payload.get("session_id"), payload.get("turn_id"))
             with self.lock:
                 start = self.started.pop(key, None)
-            if not start or start[2] != id(engine) or not self._eligible(engine, payload):
+            # Hermes can grant a lease for a future side question on the main turn's
+            # post hook. Actual side channels are excluded by _allowed and before.
+            if not start or start[2] != id(engine) or not self._eligible(engine, payload, finishing=True):
                 return
             question, answer = payload.get("user_message"), payload.get("assistant_response")
             if start[0] != _digest(question):
@@ -186,7 +207,8 @@ class HermesBridge:
             logger.warning("Mnemonikon sharing incomplete. Check the service and pending queue")
 
     def sync(self, turn, rows, platform):
-        with pending_db(self.client, self.adapter) as db:
+        adapter = self.desktop_adapter if platform == "desktop" else self.adapter
+        with pending_db(self.client, adapter) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS pending (
                     store_id INTEGER PRIMARY KEY, turn TEXT, fingerprint TEXT, blocked TEXT

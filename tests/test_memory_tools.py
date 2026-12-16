@@ -128,3 +128,27 @@ def test_common_tool_matches_cannot_hide_or_replace_a_real_message(tmp_path):
         hit, = history.recall(query="Nordlicht")["hits"]
         assert hit["offset"] > 0 and "Nordlicht" in hit["content"]
         assert text[hit["offset"]:][:len(hit["content"])] == hit["content"]
+
+
+@pytest.mark.parametrize("source", ["codex", "hermes"])
+def test_query_returns_verified_short_reply_from_exact_turn(tmp_path, source):
+    from hermes_lcm.shared_context import recall_context
+
+    with MemoryCore(tmp_path) as memory:
+        archive = ArchiveItems(memory)
+        key = dict(source=source, thread_id="one", turn_id="first", project="/sample")
+        archive.ingest(**key, item_id="1", role="user", content="Sandbank")
+        for changed in (dict(turn_id="second"), dict(thread_id="two"), dict(project="/elsewhere"),
+                        dict(source="codex" if source == "hermes" else "hermes")):
+            archive.ingest(**dict(key, **changed), item_id="2", role="assistant", content="irrelevant")
+        hit, = archive.recall(query="Sandbank")["hits"]
+        assert "reply" not in hit
+        answer = archive.ingest(**key, item_id="3", role="assistant", content="Morgenwind")
+        hit, = archive.recall(query="Sandbank")["hits"]
+        assert hit["reply"]["ref"] == answer["ref"]
+        assert archive.fetch(ref=hit["reply"]["ref"])["content"] == "Morgenwind"
+        client = SimpleNamespace(request=lambda *args, **kwargs: {"hits": [hit]})
+        context = recall_context(client, set(), "Sandbank", codex_thread="another")
+        assert "Morgenwind" in context and "irrelevant" not in context
+        hit["reply"]["origin"]["thread_id"] = "another"
+        assert "Morgenwind" not in recall_context(client, set(), "Sandbank", codex_thread="another")

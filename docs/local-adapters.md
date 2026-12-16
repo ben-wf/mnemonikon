@@ -212,9 +212,20 @@ plugins:
           share_cli: true
           profile: demo
           full_profile: true
+          share_desktop: true
           gateway_owners:
             email: hermes-allowlist
 ```
+
+The `share_desktop` setting opts the local Hermes Desktop app into prompt
+recall, sharing and (in full mode) explicit search and fetch. It is independent
+of `share_cli`. The plugin checks Hermes' native local Desktop marker on each
+operation. Remote clients and hosts without this signal are excluded.
+Open a fresh local Desktop chat after a gateway restart to test both directions.
+
+A matching question may have an attached `reply` with its own source reference.
+Only receipts in the same source, thread, turn and project qualify. Historical
+rows without turn receipts cannot infer a reply from adjacency.
 
 The Hermes adapter checks the active foreground engine and the host's
 task-local user ID, platform, session ID and DM status. It rechecks before

@@ -125,3 +125,47 @@ def test_permanent_conflict_does_not_block_next_row(exchange, monkeypatch):
     assert delivered == ["assistant"]
     with pending_db(bridge.client, bridge.adapter) as db:
         assert db.execute("SELECT blocked FROM pending").fetchall() == [("item_conflict",)]
+
+
+def test_desktop_requires_opt_in_and_native_context_on_every_operation(exchange, monkeypatch):
+    import json
+    import sys
+
+    engine, cli_bridge, payload = exchange
+    engine.current_session_platform = payload["platform"] = "desktop"
+    local = [False]
+    monkeypatch.setitem(sys.modules, "hermes_cli.process_identity",
+                        SimpleNamespace(serves_local_desktop_now=lambda: local[0]))
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_session", SimpleNamespace(turn_origin=lambda: None))
+    cfg = dict(share_desktop=True, full_profile=True, profile="demo", home=str(cli_bridge.client.home))
+    bridge = configured_bridge(SimpleNamespace(get_config=lambda *a: cfg), engine)
+    sent = []
+
+    def request(method, **params):
+        if method == "recall":
+            return {"hits": []}
+        sent.append(params["role"])
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    bridge.before(engine, payload, {})
+    assert not bridge.started
+    local[0] = True
+    assert not cli_bridge._allowed(engine)
+    bridge.before(engine, payload, {})
+    assert bridge.started
+    args = {"query": "Sandbank"}
+    assert "hits" in json.loads(bridge.tool(engine, "mnemonikon_search", args))
+    local[0] = False
+    assert "error" in json.loads(bridge.tool(engine, "mnemonikon_search", args))
+    bridge.after(engine, payload)
+    assert not sent
+    local[0] = True
+    bridge.before(engine, payload, {})
+    engine._store.append_batch("session", [
+        {"role": "user", "content": payload["user_message"]},
+        {"role": "tool", "content": "hidden"},
+        {"role": "assistant", "content": payload["assistant_response"]},
+    ], source="desktop")
+    bridge.after(engine, dict(payload, side_question_token="unused-lease"))
+    assert sent == ["user", "assistant"]
+    assert not bridge.started

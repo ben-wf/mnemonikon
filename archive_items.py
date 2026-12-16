@@ -150,6 +150,34 @@ class ArchiveItems:
         return {"ref": ref, "origin": origin, "offset": offset,
                 "content": text[offset:offset + limit], "total_chars": len(text)}
 
+    def _reply(self, origin):
+        """A search term can occur only in the question. Attach a separately
+        verifiable answer from the same recorded turn, never a nearby row."""
+        if (origin["role"] != "user" or not origin.get("turn_id")
+                or origin["source"] not in ("codex", "hermes")):
+            return None
+        keys = (origin["source"], origin["thread_id"], origin["turn_id"], origin.get("project"))
+        match = self.store.connection.execute("""
+            SELECT i.store_id FROM mnemonikon_items AS i
+            JOIN messages AS m ON m.store_id=i.store_id
+            WHERE i.source=? AND i.thread_id=? AND i.turn_id=? AND i.project IS ?
+              AND m.role='assistant'
+            ORDER BY i.store_id DESC LIMIT 1
+        """, keys).fetchone()
+        if not match:
+            return None
+        row = self.core.message(match[0])
+        if not row or row["role"] != "assistant" or not row["content"]:
+            return None
+        try:
+            answer = self._origin(row)
+        except ItemError:
+            return None
+        if not answer or tuple(answer.get(k) for k in ("source", "thread_id", "turn_id", "project")) != keys:
+            return None
+        return {"ref": self._reference(row), "origin": answer, "offset": 0,
+                "content": row["content"][:300]}
+
     def recall(self, *, query, limit=6):
         _text(query, 4096)
         if type(limit) is not int or not 1 <= limit <= 20:
@@ -171,5 +199,8 @@ class ArchiveItems:
                 continue
             hits.append({"ref": self._reference(row), "origin": origin,
                          "offset": start, "content": excerpt, "arms": hit["arms"]})
+            reply = self._reply(origin)
+            if reply:
+                hits[-1]["reply"] = reply
         return {"hits": hits, "coverage": result["provenance"]["coverage"],
                 "degraded": result.get("degraded", False)}

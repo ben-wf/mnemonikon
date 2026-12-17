@@ -227,13 +227,13 @@ class ProfileService:
             raise ItemError("model_unavailable")
         if (kind not in ("query", "passage") or not isinstance(texts, list)
                 or not 1 <= len(texts) <= (1 if kind == "query" else 4)
-                or any(not isinstance(t, str) or not t.strip() or "\x00" in t for t in texts)
+                or any(not isinstance(t, str) or not t.strip() or (kind == "query" and "\x00" in t) for t in texts)
                 or sum(map(len, texts)) > (1000 if kind == "query" else 8192)):
             raise ItemError("invalid_request")
         # Use the document path for both roles to avoid the chat query prefix.
         if kind == "query":
             texts = [RESEARCH_INSTRUCTION + texts[0]]
-        result = runtime.request({"kind": "document", "texts": texts}, 30)
+        result = runtime.request({"kind": "document", "texts": texts, "pool_only": True}, 30)
         vectors = [row["mean"] for row in result]
         if (len(vectors) != len(texts) or any(
                 len(v) != 1024 or not math.isclose(sum(x*x for x in v), 1.0, abs_tol=.001)

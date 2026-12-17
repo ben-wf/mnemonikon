@@ -301,10 +301,10 @@ def test_research_embeddings_do_not_touch_conversation_storage():
     service.config._local_embedding_runtime = SimpleNamespace(request=request)
     result = service.research_embeddings(kind="query", texts=["Why?"])
     assert result["model"] == RESEARCH_MODEL
-    assert calls[-1] == {"kind": "document", "texts": [RESEARCH_INSTRUCTION + "Why?"]}
-    result = service.research_embeddings(kind="passage", texts=["a", "b"])
-    assert len(result["vectors"]) == 2 and calls[-1]["texts"] == ["a", "b"]
-    for kind, texts in (("x", ["a"]), ("query", ["a", "b"]), ("query", ["z"*1001]),
+    assert calls[-1] == {"kind": "document", "pool_only": True, "texts": [RESEARCH_INSTRUCTION + "Why?"]}
+    result = service.research_embeddings(kind="passage", texts=["a\x00", "b"])
+    assert len(result["vectors"]) == 2 and calls[-1]["texts"] == ["a\x00", "b"]
+    for kind, texts in (("x", ["a"]), ("query", ["a", "b"]), ("query", ["z"*1001]), ("query", ["a\x00b"]),
                         ("passage", ["a"]*5), ("passage", ["  "]), ("passage", ["a"*8193])):
         with pytest.raises(ItemError, match="invalid_request"):
             service.research_embeddings(kind=kind, texts=texts)
@@ -329,3 +329,23 @@ def test_conflicting_frontiers_roll_back(tmp_path):
         with pytest.raises(ValueError, match="Conflicting"):
             enroll(p, include_history=True)
         assert db.execute("SELECT count(*) FROM metadata WHERE key GLOB 'lcm_local_e5_*'").fetchone()[0] == 2
+
+
+def test_document_pooling_preserves_order_and_long_inputs(monkeypatch):
+    from hermes_lcm import local_qwen_worker as worker
+
+    np = pytest.importorskip("numpy")
+    calls = []
+
+    def predict(batch):
+        calls.append([len(s) for s in batch])
+        return np.asarray([[s[0], 1.] for s in batch], dtype=np.float32)
+
+    sequences = {"a": [[1]], "b": [[2]*500], "c": [[3]*1000],
+                 "d": [[4]*900, [6]*920], "e": [[7]*10]}
+    monkeypatch.setattr(worker, "windows", lambda tok, t: [(0, 0, s) for s in sequences[t]])
+    rows = list(worker._pooled_documents(None, predict, list(sequences)))
+    assert calls == [[1, 500], [1000], [900], [920], [10]]
+    vectors = np.array([row["mean"] for row in rows])
+    np.testing.assert_allclose(vectors[:, 0] / vectors[:, 1], [1, 2, 3, 5, 7])
+    np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), 1)

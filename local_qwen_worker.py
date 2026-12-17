@@ -134,6 +134,36 @@ def windows(tok, text):
         start = offsets[i][0]
 
 
+def _pooled_documents(tok, predict, texts):
+    """Bound right padding. Keep window pooling identical to chat documents."""
+    import numpy as np
+
+    batch = []
+    width = 0
+
+    def flush():
+        if batch:
+            for vec in predict(batch):
+                yield {"mean": (vec / np.linalg.norm(vec)).tolist()}
+            batch.clear()
+
+    for text in texts:
+        sequences = [seq for _, _, seq in windows(tok, text)]
+        if len(sequences) > 1:
+            yield from flush()
+            width = 0
+            mean = np.mean([predict([seq])[0] for seq in sequences], axis=0)
+            yield {"mean": (mean / np.linalg.norm(mean)).tolist()}
+            continue
+        seq = sequences[0]
+        if (len(batch) + 1) * max(width, len(seq)) > 1450:
+            yield from flush()
+            width = 0
+        batch.append(seq)
+        width = max(width, len(seq))
+    yield from flush()
+
+
 def encoder(directory):
     import hashlib
     import numpy as np
@@ -153,6 +183,8 @@ def encoder(directory):
     def encode(job):
         from time import monotonic
 
+        if job.get("pool_only") and job["kind"] == "document":
+            return list(_pooled_documents(tok, predict, job["texts"]))
         begin = monotonic()
         result = []
         for text in job["texts"]:

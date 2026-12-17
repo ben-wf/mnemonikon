@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
 import queue
 import subprocess
 import threading
@@ -1536,23 +1537,42 @@ class LocalE5Provider:
         self.runtime = None
         self.python = home / "tools/lcm-e5/venv/bin/python"
         self.model_dir = home / "cache/lcm-e5/model"
+        self.mlx_dir = home / "tools/lcm-e5/mlx"
+        self.use_mlx = (platform.system() == "Darwin" and platform.machine() == "arm64"
+                        and self.mlx_dir.is_dir())
+
+    def worker_command(self, *, stream=False, mlx=False):
+        worker = Path(__file__).with_name("local_e5_worker.py")
+        command = [str(self.python), "-I", "-B", str(worker), str(self.model_dir)]
+        if stream:
+            command.append("--stream")
+        if mlx:
+            command.extend(["--mlx-dir", str(self.mlx_dir)])
+        return command
 
     def _request(self, texts, kind, timeout, *, slice_seconds=None):
-        worker = Path(__file__).with_name("local_e5_worker.py")
         job = {"texts": texts, "kind": kind}
         if slice_seconds is not None:
             job.update(slice_seconds=slice_seconds, soft_timeout=timeout * 0.75)
         if self.runtime is not None:
             return self.runtime.request(job, timeout)
-        try:
-            completed = subprocess.run(
-                [str(self.python), "-I", "-B", str(worker), str(self.model_dir)],
-                input=json.dumps(job), text=True,
-                capture_output=True, timeout=timeout, check=True,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise EmbeddingProviderError(f"Local E5 worker failed: {exc}") from exc
-        return json.loads(completed.stdout)
+        deadline = time.monotonic() + timeout
+        payload = json.dumps(job)
+        while True:
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise EmbeddingProviderError("Local E5 deadline exceeded")
+                completed = subprocess.run(
+                    self.worker_command(mlx=self.use_mlx), input=payload, text=True,
+                    capture_output=True, timeout=remaining, check=True,
+                )
+                return json.loads(completed.stdout)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                if not self.use_mlx:
+                    raise EmbeddingProviderError("Local E5 worker failed") from exc
+                self.use_mlx = False
+                logger.warning("Local E5 MLX worker failed, switching to CPU")
 
     def embed_query_interactive(self, text, *, timeout):
         return self._request([text], "query", min(timeout, self.timeout))[0]["mean"]

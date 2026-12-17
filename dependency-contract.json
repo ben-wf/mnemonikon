@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "1.0.13",
+  "contract_version": "1.0.14",
   "boundary": "host-owned",
   "imported_api_validation": "observed-coverage-only",
   "description": "Hermes-LCM is a source-installed Hermes Agent plugin. Hermes Agent owns the Python environment and dependency resolution; the plugin declares the host and optional feature imports it consumes without creating a second package installer or lock.",
@@ -98,6 +98,26 @@
         "huggingface_hub.hf_hub_download"
       ]
     },
+    "mlx": {
+      "distribution": "mlx",
+      "availability": "optional",
+      "scope": "Local E5 subprocess on Apple Silicon only",
+      "version_policy": "Tested with mlx and mlx-metal 0.32.5 in the separate offline worker environment",
+      "imported_api": [
+        "mlx.core.metal.is_available",
+        "mlx.core.set_cache_limit",
+        "mlx.core.load",
+        "mlx.core.eval",
+        "mlx.core.fast.layer_norm",
+        "mlx.core.fast.scaled_dot_product_attention",
+        "mlx.core.addmm",
+        "mlx.core.array",
+        "mlx.core.erf",
+        "mlx.core.linalg.norm",
+        "mlx.core.float16",
+        "mlx.core.float32"
+      ]
+    },
     "numpy": {
       "distribution": "numpy",
       "availability": "optional",
@@ -110,7 +130,12 @@
         "numpy.argpartition",
         "numpy.packbits",
         "numpy.mean",
-        "numpy.linalg.norm"
+        "numpy.linalg.norm",
+        "numpy.array",
+        "numpy.int32",
+        "numpy.float32",
+        "numpy.isfinite",
+        "numpy.allclose"
       ]
     },
     "regex": {
@@ -161,7 +186,7 @@
     "torch": {
       "distribution": "torch",
       "availability": "optional",
-      "scope": "Disposable local E5 worker only",
+      "scope": "Local E5 worker only",
       "version_policy": "Tested with 2.14.1 in the separate offline worker environment",
       "imported_api": [
         "torch.set_num_threads",
@@ -172,7 +197,7 @@
     "transformers": {
       "distribution": "transformers",
       "availability": "optional",
-      "scope": "Disposable local E5 worker only",
+      "scope": "Local E5 worker only",
       "version_policy": "Tested with 4.57.6 in the separate offline worker environment",
       "imported_api": [
         "transformers.AutoTokenizer.from_pretrained",

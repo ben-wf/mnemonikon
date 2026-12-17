@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import threading
@@ -18,12 +17,19 @@ class E5Runtime:
 
     def __init__(self, config):
         provider = LocalE5Provider(config.embedding_model, 1, home=config.local_e5_home)
-        self.command = [str(provider.python), "-I", "-B", str(Path(__file__).with_name("local_e5_worker.py")),
-                        str(provider.model_dir), "--stream"]
+        self.command = provider.worker_command(stream=True)
+        self.mlx_command = provider.worker_command(stream=True, mlx=True) if provider.use_mlx else None
         self.lock = threading.Lock()
         self.process = None
         self.ready = False
         self.closed = False
+
+    @property
+    def backend(self):
+        process = self.process
+        if not self.ready or process is None or process.poll() is not None:
+            return "offline"
+        return "mlx" if self.mlx_command else "cpu"
 
     def _stop(self):
         if self.process is not None:
@@ -50,7 +56,7 @@ class E5Runtime:
         try:
             with worker:
                 self.process = subprocess.Popen(
-                    self.command, stdin=worker, stdout=worker, stderr=subprocess.DEVNULL,
+                    self.mlx_command or self.command, stdin=worker, stdout=worker, stderr=subprocess.DEVNULL,
                     env={k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ},
                 )
         except BaseException:
@@ -74,25 +80,44 @@ class E5Runtime:
         self.buffer = bytearray()
         return json.loads(data)
 
+    def _exchange(self, job, deadline):
+        self._start()
+        if not self.ready:
+            if self._read(deadline) != {"ready": True}:
+                raise OSError("Invalid E5 handshake")
+            self.ready = True
+        if job is None:
+            return
+        data = json.dumps(job, ensure_ascii=False).encode() + b"\n"
+        self.channel.settimeout(max(0.001, deadline - time.monotonic()))
+        self.channel.sendall(data)
+        result = self._read(deadline)
+        if not isinstance(result, list) or not 0 < len(result) <= len(job["texts"]):
+            raise OSError("Invalid E5 batch")
+        return result
+
     def request(self, job, timeout):
         deadline = time.monotonic() + timeout
         if not self.lock.acquire(timeout=timeout):
             raise EmbeddingProviderError("Local E5 busy")
         try:
-            self._start()
-            if not self.ready:
-                if self._read(deadline) != {"ready": True}:
-                    raise OSError("Invalid E5 handshake")
-                self.ready = True
-            if job is None:
-                return
-            data = json.dumps(job, ensure_ascii=False).encode() + b"\n"
-            self.channel.settimeout(max(0.001, deadline - time.monotonic()))
-            self.channel.sendall(data)
-            result = self._read(deadline)
-            if not isinstance(result, list) or not 0 < len(result) <= len(job["texts"]):
-                raise OSError("Invalid E5 batch")
-            return result
+            # A native Metal fault can terminate Python. Retry in a fresh
+            # CPU interpreter within the original deadline, once per service.
+            if self.process is not None and self.process.poll() is not None:
+                self.mlx_command = None
+            if self.mlx_command:
+                try:
+                    # Reserve CPU startup time during the service warmup only.
+                    gpu_deadline = deadline - min(10, timeout / 2) if job is None else deadline
+                    return self._exchange(job, gpu_deadline)
+                except (OSError, ValueError) as exc:
+                    if isinstance(exc, TimeoutError) and not self.ready and job is not None:
+                        raise
+                    self._stop()
+                    self.mlx_command = None
+                    if time.monotonic() >= deadline:
+                        raise
+            return self._exchange(job, deadline)
         except (OSError, ValueError) as exc:
             # Never let a late response from a previous request answer another
             # query. A cold start can outlast the first query after a crash.

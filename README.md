@@ -158,9 +158,13 @@ Add the following flags to `serve` and keep them when generating the LaunchAgent
 
 | Option | Effect |
 | --- | --- |
-| `--e5-home "$HOME/.hermes"` | Reuse an [existing local E5 worker and model](docs/embeddings-setup.md#option-4--local-e5-on-demand-cpu-worker). The service alone follows the unified index. Keep the same model and weights. |
+| `--e5-home "$HOME/.hermes"` | Reuse an [existing local E5 worker and model](docs/embeddings-setup.md#option-4--local-e5). The service alone follows the unified index. Keep the same model and weights. |
 | `--sync-hermes-deletions "$HOME/.hermes"` | Apply confirmed, permanent Hermes retirements, including earlier ones. Use only with the corresponding Hermes archive. |
 | `--sync-codex-deletions "$HOME/.codex"` | Track local Codex deletions. Enable before backfill to observe imported threads. |
+
+On Apple Silicon, [install the optional MLX backend](docs/embeddings-setup.md#apple-silicon)
+to accelerate local E5. Service status reports `e5_backend` as `mlx`, `cpu` or
+`offline`. The index stays compatible with the same E5 checkpoint.
 
 **Deletion is opt-in.** Archiving a Codex chat keeps it searchable.
 Deletion requires repeated evidence from both local stores and rollout

@@ -128,6 +128,9 @@ class ProfileService:
         result = {"profile": self.profile, "archive_id": self.items.archive_id,
                   "messages": messages, "fts_rows": indexed,
                   "embeddings": self.config.embedding_provider or "disabled"}
+        runtime = getattr(self.config, "_local_e5_runtime", None)
+        if runtime is not None:
+            result["e5_backend"] = runtime.backend
         if self.items.unified:
             result["unified"] = True
         if self.retention:

@@ -9,7 +9,7 @@ Semantic and hybrid retrieval are opt-in. Choose a provider for the index and qu
 | Voyage AI | free tier (200M tokens for the voyage-4 group), then ~$0.02–0.12 per million tokens | yes (no credit card) | none | best quality, zero local footprint |
 | fastembed | $0 | no | `pip install fastembed` (ONNX, no torch) | local default — no accounts, no daemon |
 | Ollama | $0 | no | Ollama app/daemon | you already run Ollama |
-| Local E5 | $0 | no | Python environment and local E5 model files | multilingual search with an on-demand CPU worker |
+| Local E5 | $0 | no | Python environment and local E5 model files | multilingual search on CPU or Apple Silicon |
 
 All providers feed the same store. Switching provider/model is one config change plus a backfill;
 each full identity keeps its own vectors, so switching **back** to a
@@ -98,9 +98,9 @@ optional `LCM_EMBEDDING_BACKFILL_BUDGET_S` still caps the whole apply run
 between batches (`0`, the default, means no whole-run cap); the lease and
 post-call ownership CAS remain authoritative independently of both timeouts.
 
-## Option 4 — Local E5 (on-demand CPU worker)
+## Option 4 — Local E5
 
-Choose `local-e5` if you want to run `intfloat/multilingual-e5-small` on your own machine. The worker loads the model for each request and exits afterwards. Automatic indexing shares one model load across up to 16 texts per request. It checks a short time budget between texts and finishes each text it starts. Interactive searches can acquire the same machine-wide lock between requests. It uses two CPU threads. Summary search ranks passages of up to 512 model tokens and returns the matching character range in the original summary.
+Choose `local-e5` if you want to run `intfloat/multilingual-e5-small` on your own machine. The shared service keeps one worker resident. Standalone calls load the model for each request and exit afterwards. Automatic indexing shares one model load across up to 16 texts per request. It checks a short time budget between texts and finishes each text it starts. Interactive searches can acquire the same machine-wide lock between requests. The CPU backend uses two threads. Summary search ranks passages of up to 512 model tokens and returns the matching character range in the original summary.
 
 Mnemonikon looks for the worker interpreter at `tools/lcm-e5/venv/bin/python` and the model directory at `cache/lcm-e5/model`, both relative to the Hermes profile. If you already have a compatible environment and model, create symbolic links at those Mnemonikon paths pointing to your existing directories. This also applies when upgrading an existing Local E5 installation. Keeping the same provider, model and weights preserves compatibility with existing index entries.
 
@@ -126,6 +126,46 @@ PYTHON
 ```
 
 The example downloads the weights once. Indexing and querying then run offline. Enable embeddings, select provider `local-e5` and use model ID `intfloat/multilingual-e5-small`. For a cold start, try `LCM_EMBEDDING_QUERY_TIMEOUT_S=25` and adjust it to your machine. Run `/lcm embed warmup` to verify the setup. To try it on a small sample, run `/lcm embed backfill --corpus summary --limit 10 --apply`.
+
+### Apple Silicon
+
+For native arm64 macOS, install the optional GPU packages once in a **new**
+directory next to the worker environment. Use the same profile directory as
+`--e5-home`. Keep the CPU packages installed for recovery. The following
+example uses the versions tested with a Python 3.13 worker and Transformers
+4.57.6. A symlinked worker environment can remain shared with other tools.
+
+```sh
+profile_dir="${HERMES_HOME:-$HOME/.hermes}"
+e5="$profile_dir/tools/lcm-e5"
+uv pip install --python "$e5/venv/bin/python" --target "$e5/mlx" mlx==0.32.5 mlx-metal==0.32.5
+```
+
+Restart the Mnemonikon service and check `e5_backend` in
+[`service status`](../README.md#optional-service-settings). Expect `mlx` after
+the worker completes a local test inference. On Linux, Intel Macs and
+installations without the optional directory the worker uses `cpu`.
+To force CPU on a Mac, move the `mlx` directory aside and restart the service.
+
+MLX uses FP16 internally, limits its free buffer cache to 32 MiB and pools
+in FP32. Both paths use the same local weights, tokenizer, passage boundaries,
+384 dimensions and stored float32 format. No model conversion or index
+rebuild is required when switching backends. Close rankings may change
+slightly. Keep the provider, model ID and actual weights unchanged.
+
+If MLX fails, the service switches to a separate CPU process until the
+next service restart. It retries the request within the original time budget.
+A short search can time out during recovery. The indexer resumes unfinished
+work on a later pass. Standalone providers also retry on CPU for the
+remaining lifetime of the provider. No packages are installed at runtime.
+
+To compare MLX and CPU with synthetic inputs on an equipped Mac, run the
+opt-in test from the checkout using the project's Python 3.14 test
+environment. It starts isolated worker processes and needs no archive.
+
+```sh
+MNEMONIKON_TEST_E5_HOME="$profile_dir" python3.14 -m pytest -q tests/test_e5_runtime.py
+```
 
 ## What you get
 

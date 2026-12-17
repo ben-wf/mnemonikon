@@ -143,6 +143,7 @@ struct ResultsView: View {
                 LazyVStack(spacing: 4) {
                     section(.text, "Worttreffer")
                     section(.semantic, "Semantische Vorschläge")
+                    section(.keyword, "Weitere Schlüsselworttreffer")
                     if let problem = archive.moreError {
                         Text(problem).foregroundStyle(.secondary)
                         Button("Suche wiederholen") { archive.submit() }

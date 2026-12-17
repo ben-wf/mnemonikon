@@ -1,4 +1,4 @@
-"""One resident, offline E5 subprocess per opted-in service profile."""
+"""One resident, offline embedding subprocess per opted-in service profile."""
 
 from __future__ import annotations
 
@@ -9,14 +9,16 @@ import subprocess
 import threading
 import time
 
-from .embedding_provider import EmbeddingProviderError, LocalE5Provider
+from .embedding_provider import EmbeddingProviderError, LocalE5Provider, LocalQwenProvider
 
 
 class E5Runtime:
     """Serialize indexing and interactive inference without holding SQLite locks."""
 
     def __init__(self, config):
-        provider = LocalE5Provider(config.embedding_model, 1, home=config.local_e5_home)
+        self.mlx_only = getattr(config, "embedding_provider", None) == "local-qwen"
+        provider = (LocalQwenProvider(config.embedding_model, 1, home=config.local_qwen_home)
+                    if self.mlx_only else LocalE5Provider(config.embedding_model, 1, home=config.local_e5_home))
         self.command = provider.worker_command(stream=True)
         self.mlx_command = provider.worker_command(stream=True, mlx=True) if provider.use_mlx else None
         self.lock = threading.Lock()
@@ -100,10 +102,12 @@ class E5Runtime:
     def request(self, job, timeout):
         deadline = time.monotonic() + timeout
         if not self.lock.acquire(timeout=timeout):
-            raise EmbeddingProviderError("Local E5 busy")
+            raise EmbeddingProviderError("Local embedding busy")
         try:
             # A native Metal fault can terminate Python. Retry in a fresh
             # CPU interpreter within the original deadline, once per service.
+            if self.mlx_only:
+                return self._exchange(job, deadline)
             if self.process is not None and self.process.poll() is not None:
                 self.mlx_command = None
             if self.mlx_command:
@@ -133,6 +137,6 @@ class E5Runtime:
             # query. A cold start can outlast the first query after a crash.
             if self.ready or not isinstance(exc, TimeoutError):
                 self._stop()
-            raise EmbeddingProviderError("Local E5 request failed") from None
+            raise EmbeddingProviderError("Local embedding request failed") from None
         finally:
             self.lock.release()

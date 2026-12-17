@@ -103,7 +103,7 @@ struct ClientTests {
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.online)
         while archive.scanning { try await Task.sleep(for: .milliseconds(10)) }
-        precondition(archive.inventory?.missing == 29 && archive.missingLabel == "Ohne E5-Vektor · 29")
+        precondition(archive.inventory?.missing == 29 && archive.missingLabel == "Ohne Vektor · 29")
         precondition(archive.queueLabel == "Automatische Indexierung aus")
         archive.searchText = "Leuchtturm"
         archive.submit()

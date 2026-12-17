@@ -435,7 +435,7 @@ def _register(ctx):
         )
     if (not getattr(engine._store, "unified", False)
             and config.embeddings_enabled and config.embedding_auto_index
-            and config.embedding_provider == "local-e5" and str(engine._store.db_path) != ":memory:"):
+            and config.embedding_provider in {"local-e5", "local-qwen"} and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following
         engine._embedding_follow_stop = start_following(engine._store.db_path, config)
 

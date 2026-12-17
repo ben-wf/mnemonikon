@@ -4531,7 +4531,7 @@ def _chunk_backfill_remaining(
 
 # Providers that embed on this machine and never transmit text off-box. The raw-
 # text consent gate on the chunk corpus is waived for these (F1).
-_LOCAL_EMBEDDING_PROVIDERS = frozenset({"fastembed", "ollama", "local-e5"})
+_LOCAL_EMBEDDING_PROVIDERS = frozenset({"fastembed", "ollama", "local-e5", "local-qwen"})
 
 
 def _is_local_embedding_provider(provider_name: str) -> bool:

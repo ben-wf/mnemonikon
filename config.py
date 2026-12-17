@@ -721,6 +721,7 @@ class LCMConfig:
     embedding_model: str = ""
     # Explicit worker environment and model root for standalone clients.
     local_e5_home: str = ""
+    local_qwen_home: str = ""
     # Content-aware chunk policy for the raw-history chunk corpus:
     # conversational (default) | heads | full. Unknown values degrade to the
     # default in the chunker's normalize_content_policy.

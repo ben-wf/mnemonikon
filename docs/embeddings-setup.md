@@ -9,7 +9,10 @@ Semantic and hybrid retrieval are opt-in. Choose a provider for the index and qu
 | Voyage AI | free tier (200M tokens for the voyage-4 group), then ~$0.02–0.12 per million tokens | yes (no credit card) | none | best quality, zero local footprint |
 | fastembed | $0 | no | `pip install fastembed` (ONNX, no torch) | local default — no accounts, no daemon |
 | Ollama | $0 | no | Ollama app/daemon | you already run Ollama |
+| [Local Qwen3](local-qwen.md) | $0 | no | Offline MLX worker, model and tokenizer | shared search with German keyword suggestions on Apple Silicon |
 | Local E5 | $0 | no | Python environment and local E5 model files | multilingual search on CPU or Apple Silicon |
+
+For a shared E5 service, follow the [Qwen migration procedure](local-qwen.md) before changing providers.
 
 All providers feed the same store. Switching provider/model is one config change plus a backfill;
 each full identity keeps its own vectors, so switching **back** to a

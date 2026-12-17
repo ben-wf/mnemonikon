@@ -66,8 +66,20 @@ def _listener(home, profile):
         os.close(fd)
 
 
-def _settings(e5_home):
+def _settings(e5_home=None, qwen_home=None):
     config = LCMConfig(sensitive_patterns_enabled=True)
+    if qwen_home:
+        from .embedding_provider import LocalQwenProvider
+
+        if e5_home:
+            raise ServiceError("choose_one_embedding_provider")
+        config.local_qwen_home = str(Path(qwen_home).expanduser().absolute())
+        config.embeddings_enabled = config.embedding_auto_index = True
+        config.embedding_provider = LocalQwenProvider.provider_id
+        config.embedding_model = LocalQwenProvider.model_name
+        provider = LocalQwenProvider(config.embedding_model, 1, home=config.local_qwen_home)
+        if not os.access(provider.python, os.X_OK) or not provider.model_dir.is_dir():
+            raise ServiceError("missing_local_qwen")
     if e5_home:
         from .embedding_provider import LocalE5Provider
 
@@ -83,21 +95,28 @@ def _settings(e5_home):
 
 def _prepare_index(core, config):
     from .embedding_follow import enroll
-    from .embedding_provider import LocalE5Provider
+    from .embedding_provider import resolve_provider
     from .vector_store import VectorStore
+
+    dim = resolve_provider(config).dim
 
     with closing(VectorStore(core.db_path, config=config)) as store:
         store.ensure_chunk_schema()
         profiles = {"summary": store._current_profile(), "chunk": store._current_chunk_profile()}
         for active in profiles.values():
             if active and (active["provider"], active["model_name"], active["dim"]) != (
-                config.embedding_provider, config.embedding_model, LocalE5Provider.dim,
+                config.embedding_provider, config.embedding_model, dim,
             ):
                 raise ServiceError("incompatible_embedding_profile")
+        if config.embedding_provider == "local-qwen":
+            from .service_keywords import prepare_index
+
+            with store.connection:
+                prepare_index(store.connection)
         for task, active in profiles.items():
             if active is None:
                 store.register_profile(config.embedding_model, config.embedding_provider,
-                                       LocalE5Provider.dim, task=task)
+                                       dim, task=task)
     # Opting in on a service profile should include its earlier full-text records.
     enroll(core.db_path, include_history=True)
 
@@ -134,7 +153,9 @@ class ProfileService:
                   "embeddings": self.config.embedding_provider or "disabled"}
         runtime = getattr(self.config, "_local_e5_runtime", None)
         if runtime is not None:
-            result["e5_backend"] = runtime.backend
+            result["embedding_backend"] = runtime.backend
+            if self.config.embedding_provider == "local-e5":
+                result["e5_backend"] = runtime.backend
         if self.items.unified:
             result["unified"] = True
         if self.retention:
@@ -211,9 +232,11 @@ class ProfileService:
             raise ItemError("invalid_request")
         if type(request["version"]) is not int or request["version"] != VERSION:
             raise ItemError("version_mismatch")
+        recall = (self.desktop.recall if self.config.embedding_provider == "local-qwen"
+                  else self.items.recall)
         handler = {"status": self.status, "ingest": self.items.ingest, "statistics": self.inventory.poll,
                    "browse": self.desktop.search, "neighbors": self.desktop.neighbors,
-                   "recall": self.items.recall, "fetch": self.items.fetch}.get(request["method"])
+                   "recall": recall, "fetch": self.items.fetch}.get(request["method"])
         if handler is None or not isinstance(request["params"], dict):
             raise ItemError("invalid_request")
         result = handler(**request["params"])
@@ -307,18 +330,18 @@ class ProfileService:
                 await recovery
 
 
-async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=None):
+async def serve(home, profile, e5_home=None, *, qwen_home=None, ledger_history=False, retention=None):
     loop = asyncio.get_running_loop()
     shutdown = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, shutdown.set)
     try:
-        config = _settings(e5_home)
+        config = _settings(e5_home, qwen_home)
         with _listener(home, profile) as (directory, sock):
             from .unified import check_profile
             check_profile(directory)
             with MemoryCore(directory, config=config) as core, ExitStack() as cleanup:
-                if e5_home:
+                if e5_home or qwen_home:
                     from .e5_runtime import E5Runtime
                     from .embedding_provider import EmbeddingProviderError
 
@@ -326,10 +349,11 @@ async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=
                     try:
                         await asyncio.to_thread(runtime.request, None, 60)
                     except EmbeddingProviderError:
-                        raise ServiceError("local_e5_start_failed") from None
+                        raise ServiceError("local_qwen_start_failed" if qwen_home else "local_e5_start_failed") from None
                     # MemoryCore owns a profile-specific copy of the settings.
                     core._config._local_e5_runtime = config._local_e5_runtime = runtime
-                    core._config.embedding_query_timeout_s = 1.0
+                    # The larger MLX worker can page back in after a cache refresh.
+                    core._config.embedding_query_timeout_s = 3.0 if qwen_home else 1.0
                 service = ProfileService(core, profile, config, ledger_history=ledger_history)
                 service.retention = retention or {}
                 await service.run(sock, shutdown)
@@ -338,7 +362,7 @@ async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=
             loop.remove_signal_handler(sig)
 
 
-def launch_agent(home, profile, e5_home=None, *, ledger_history=False, retention=None):
+def launch_agent(home, profile, e5_home=None, *, qwen_home=None, ledger_history=False, retention=None):
     """Render a user LaunchAgent for this checkout, without installing it."""
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
@@ -351,6 +375,10 @@ def launch_agent(home, profile, e5_home=None, *, ledger_history=False, retention
         args.append("--ledger-history")
     if e5_home:
         args += ["--e5-home", str(Path(e5_home).expanduser().absolute())]
+    if qwen_home:
+        if e5_home:
+            raise ServiceError("choose_one_embedding_provider")
+        args += ["--qwen-home", str(Path(qwen_home).expanduser().absolute())]
     return plistlib.dumps({
         "Label": f"local.mnemonikon.{profile}", "ProgramArguments": args,
         "WorkingDirectory": str(package.parent), "RunAtLoad": True,
@@ -365,7 +393,9 @@ def main():
     parser.add_argument("--profile", default="default")
     parser.add_argument("--ledger-history", action="store_true",
                         help="identify native rows in a migrated Ledger archive as Hermes history")
-    parser.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument("--qwen-home", help="use an existing local Qwen3 embedding installation")
+    models.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
     for source in ("hermes", "codex"):
         parser.add_argument(f"--sync-{source}-deletions", type=Path, metavar="HOST_HOME")
     args = parser.parse_args()
@@ -377,10 +407,10 @@ def main():
         if args.command == "status":
             print(json.dumps(LocalClient(home, args.profile).request("status")))
         elif args.command == "launch-agent":
-            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, ledger_history=args.ledger_history, retention=retention))
+            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
         else:
             os.umask(0o077)
-            asyncio.run(serve(home, args.profile, args.e5_home, ledger_history=args.ledger_history, retention=retention))
+            asyncio.run(serve(home, args.profile, args.e5_home, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
     except ServiceError as exc:
         parser.exit(1, f"Mnemonikon: {exc}\n")
     except (OSError, ValueError) as exc:

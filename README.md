@@ -32,10 +32,11 @@ the local App Server. Full-text search works without an embedding model.
 
 Shared search returns up to the requested limit, including zero results.
 Full-text matches (`match_type: text`) come first. Put a whole phrase in
-double quotes to request only that phrase. With local E5, other queries
+double quotes to request only that phrase. With local Qwen3 or E5, other queries
 can also return semantic suggestions (`match_type: semantic`). These use
 similarity thresholds and may miss relevant paraphrases or suggest an
-unrelated passage. Verify important statements with `mnemonikon_fetch`.
+unrelated passage. With Qwen3, German keyword matches can follow those
+suggestions (`match_type: keyword`). Verify important statements with `mnemonikon_fetch`.
 Repeated copies of a message appear once, and known Hermes process notices
 are skipped. This changes search results only. Existing references, message
 contents and stored vectors stay intact.
@@ -169,6 +170,7 @@ Add the following flags to `serve` and keep them when generating the LaunchAgent
 
 | Option | Effect |
 | --- | --- |
+| `--qwen-home "$HOME/.mnemonikon"` | [Install Qwen3 Embedding 0.6B or migrate a shared E5 profile](docs/local-qwen.md). Requires Apple Silicon and a separate local MLX worker. Choose one embedding provider. |
 | `--e5-home "$HOME/.hermes"` | Reuse an [existing local E5 worker and model](docs/embeddings-setup.md#option-4--local-e5). The service alone follows the unified index. Keep the same model and weights. |
 | `--sync-hermes-deletions "$HOME/.hermes"` | Apply confirmed, permanent Hermes retirements, including earlier ones. Use only with the corresponding Hermes archive. |
 | `--sync-codex-deletions "$HOME/.codex"` | Track local Codex deletions. Enable before backfill to observe imported threads. |
@@ -213,7 +215,7 @@ dynamic Hermes email allowlist.
 
 Start the stopped gateway or restart a running one after active work finishes.
 Open a new local chat. With one archive, Hermes continues to store and compact
-turns during a service outage. Shared search and E5 indexing resume with the
+turns during a service outage. Shared search and local indexing resume with the
 service. With separate archives the bridge copies eligible turns.
 
 ## Install in Codex
@@ -295,7 +297,7 @@ Generate the two LaunchAgents from `~/GitHub`. This example uses a **unified**
 profile with historical sharing and periodic repair. For a Codex-only
 profile, omit `--ledger-history`. For queue-only delivery, omit
 `--reconcile-every 300`. Adjust the flags to
-match your tested foreground commands, including E5 and deletion settings.
+match your tested foreground commands, including model and deletion settings.
 
 ```bash
 cd "$HOME/GitHub"
@@ -335,13 +337,14 @@ the same reviewed commit with `--force` on the original install command.
 An echo from the asking chat is a failed test. Verify the reference
 before trusting the answer. If a phrase is missing, check service status,
 profile names, hook trust, the watcher and Desktop admission first.
-`pending_messages` measures E5 cursor backlog. A zero value alone cannot
+`pending_messages` measures the conversation indexing backlog. A zero value alone cannot
 prove every older row has a vector. Check the hit's `fts` and `chunk` arms.
 
-Automatic Local E5 indexing covers conversations and leaf summaries.
+Automatic local indexing covers conversations and leaf summaries.
 Tool calls, tool results and known process notices stay out of new
-message embeddings. Existing tool vectors remain available to Hermes.
-After migrating an archive, [recover older conversation vectors](docs/local-service.md#recover-older-conversations)
+message embeddings. A Qwen migration rebuilds eligible conversation
+passages and leaf summaries, leaving the old E5 vectors inactive.
+For a migrated E5 archive, [recover older conversation vectors](docs/local-service.md#recover-older-conversations)
 and check coverage by source in the macOS app.
 
 ## Hermes retrieval reference

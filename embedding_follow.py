@@ -144,7 +144,7 @@ def _publish(store, provider, stop, sources, task, identity, visible=""):
 
 def follow_once(path, config, stop):
     if not (config.embeddings_enabled and config.embedding_auto_index
-            and config.embedding_provider == LocalE5Provider.provider_id):
+            and config.embedding_provider in {LocalE5Provider.provider_id, "local-qwen"}):
         return False
     # Multiple Hermes processes can serve the same archive.
     with Path(str(path) + ".embedding-follow.lock").open("a+b") as lock:

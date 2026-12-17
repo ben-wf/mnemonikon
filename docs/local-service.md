@@ -102,9 +102,22 @@ Generated summaries cannot displace the underlying quotations. The direct
 Python core and Hermes retain the option to search summaries. Empty legacy
 source lists yield no evidence. The reader does not invent or rewrite links.
 
+## Local Qwen3 on Apple Silicon
+
+See [installation and migration](local-qwen.md). Use `--qwen-home PATH` with
+`serve` or `launch-agent`. Status exposes `embedding_backend`. A resident
+matrix holds up to 196,608 float32 vectors of 1,024 dimensions. Above that
+limit the shared search scans blocks from SQLite. Both paths require NumPy
+in the service environment. The Qwen worker has a separate environment.
+
+With Qwen, desktop automatic search and shared recall both rank full-text
+matches, semantic suggestions and additional keyword matches in that order.
+The app can expand copies. Shared recall returns one representative per text.
+A literal phrase in quotes bypasses both suggestion methods.
+
 ## Local E5
 
-Full-text search works immediately. Without E5, recall reports the semantic
+Full-text search works immediately. Without an embedding provider, recall reports the semantic
 arms as disabled and may mark the result degraded. Pass `--e5-home PATH` to
 `serve` to use an existing local worker at `PATH/tools/lcm-e5/venv/bin/python`
 and model at `PATH/cache/lcm-e5/model`. Use a trusted worker directory.
@@ -144,7 +157,7 @@ up. A matching profile and data version are required for use. Pure appends
 extend the matrix. Replacements and deletions invalidate it. Filtered and
 explicitly bounded searches retain LCM's ordinary scan path.
 
-The service budgets 1.1 seconds for hybrid recall, including the query
+With E5 the service budgets 1.1 seconds for hybrid recall, including the query
 embedding. During matrix warmup, without NumPy, or above the size limit,
 results can have bounded semantic coverage while full text is available.
 Use a normal Python invocation without `-S` to make installed NumPy visible.
@@ -157,6 +170,8 @@ historical tool outputs. A full semantic scan therefore describes the
 searchable conversation vectors, not every row in the archive.
 
 ## Recover older conversations
+
+This command applies to E5. The Qwen migration already includes older conversations.
 
 A migrated archive can already have an enrollment boundary. Run the
 following from the parent of the `mnemonikon` package, using the service

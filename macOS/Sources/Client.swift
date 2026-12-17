@@ -8,6 +8,16 @@ struct Status: Decodable, Sendable {
     let embeddings: String
     let unified, supports_statistics: Bool?
     let e5_backend: String?
+    let embedding_backend: String?
+    var backend: String? { embedding_backend ?? e5_backend }
+    var modelName: String {
+        switch embeddings {
+        case "local-e5": return "Multilingual E5 Small"
+        case "local-qwen": return "Qwen3 Embedding 0.6B"
+        case "disabled": return "Deaktiviert"
+        default: return embeddings
+        }
+    }
     let pending_messages, indexed_chunks, messages_with_chunks: Int?
     let deletion_sync: [String: String]?
 }
@@ -59,7 +69,11 @@ struct Hit: Decodable, Identifiable, Sendable {
     let length: Int?
     var id: String { passage.ref }
 
-    enum Match: String, Decodable, Sendable { case text, semantic }
+    enum Match: String, Decodable, Sendable { case text, semantic, keyword
+        var priority: Int {
+            switch self { case .text: 0; case .semantic: 1; case .keyword: 2 }
+        }
+    }
     let match: Match
     enum CodingKeys: String, CodingKey { case reply, arms, match_type, fingerprint, total_chars }
     init(from decoder: Decoder) throws {

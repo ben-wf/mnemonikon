@@ -69,7 +69,7 @@ struct HitGroup: Identifiable {
         }
         for i in groups.indices where groups[i].members.count > 1 {
             groups[i].members.sort {
-                if $0.match != $1.match { return $0.match == .text }
+                if $0.match != $1.match { return $0.match.priority < $1.match.priority }
                 return ($0.passage.origin.observed_at ?? .infinity) < ($1.passage.origin.observed_at ?? .infinity)
             }
         }

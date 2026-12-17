@@ -104,7 +104,7 @@ final class Archive {
 
     var missingLabel: String {
         if scanFailed { return "Gesprächsabdeckung nicht verfügbar" }
-        if let inventory { return "Ohne E5-Vektor · " + inventory.missing.formatted() }
+        if let inventory { return "Ohne Vektor · " + inventory.missing.formatted() }
         return scanning ? "Gesprächsabdeckung wird ermittelt …" : "Gesprächsabdeckung unbekannt"
     }
 
@@ -175,7 +175,7 @@ final class Archive {
         if profile.isEmpty { return profiles.isEmpty ? "Kein Profil" : "Profil auswählen" }
         if refreshing && !online { return "Verbinden …" }
         if !online { return "Nicht verbunden" }
-        if status?.e5_backend == "offline" { return "E5 offline" }
+        if status?.backend == "offline" { return "Suchmodell offline" }
         if let n = status?.pending_messages, n > 0 { return "Indexierung läuft" }
         return "Verbunden"
     }

@@ -11,7 +11,7 @@ import time
 from .archive_items import ItemError, _digest, _text
 from .search_query import extract_search_terms, sanitize_fts5_query
 from .service_fts import _anchor, fingerprint, is_notice
-from .service_vectors import REFERENCE_GAP, relevant_passages, score_floor
+from .service_vectors import passage_cutoff, reference_gap, relevant_passages, score_floor
 from .unified import scope
 
 # Bound the memory used by a search even on unusually large profiles.
@@ -66,17 +66,18 @@ class DesktopSearch:
         from .tools import _lcm_grep_embed_query
         from .vector_store import _load_numpy
 
-        floor = score_floor(query)
+        config = self.items.core._config
+        provider = config.embedding_provider
+        floor = score_floor(query, provider)
         if floor is None:
             return [], False
-        config = self.items.core._config
-        if not config.embeddings_enabled or config.embedding_provider != "local-e5":
+        if not config.embeddings_enabled or provider not in {"local-e5", "local-qwen"}:
             return [], True
         profile = db.execute("""SELECT * FROM lcm_embedding_profile
             WHERE task='chunk' AND active=1 AND archived_at IS NULL
             ORDER BY registered_at DESC,identity_hash DESC LIMIT 1""").fetchone()
         if not profile or (profile["provider"], profile["model_name"], profile["dtype"],
-                           profile["byteorder"]) != ("local-e5", config.embedding_model, "float32", "little"):
+                           profile["byteorder"]) != (provider, config.embedding_model, "float32", "little"):
             return [], True
         vector = _lcm_grep_embed_query(resolve_provider(config), query, remaining_s=3)
         if len(vector) != profile["dim"] or not all(map(math.isfinite, vector)):
@@ -85,7 +86,7 @@ class DesktopSearch:
         # that could contribute a hit or affect the scoped rank-30 threshold.
         identity = profile["identity_hash"]
         cache = getattr(config, "_service_passages", None)
-        minimum = floor - REFERENCE_GAP
+        minimum = floor - reference_gap(provider)
         ranked = cache.search(profile, vector, None, minimum=minimum) if cache else None
         if ranked is None:
             # Cache warming, or a profile too large for the resident matrix.
@@ -102,6 +103,9 @@ class DesktopSearch:
             ranked.sort(key=lambda hit: -hit[1])
 
         scoped = []
+        distinct = []
+        fingerprints = {}
+        seen = set()
         spans = {}
         for pos in range(0, len(ranked), 256):
             batch = [hit for hit in ranked[pos:pos+256] if hit[1] >= minimum]
@@ -114,9 +118,31 @@ class DesktopSearch:
                 LEFT JOIN mnemonikon_items i ON i.store_id=m.store_id
                 WHERE c.chunk_id IN ({placeholders}) AND c.identity_hash=?
                   AND c.archived=0 AND {where}""", [*(hit[0] for hit in batch), identity, *args]))
-            scoped.extend(hit for hit in batch if hit[0] in spans)
-            if len(scoped) >= 30:
-                minimum = max(floor, min(.94, scoped[29][1] + REFERENCE_GAP))
+            for hit in batch:
+                if hit[0] not in spans:
+                    continue
+                if provider == "local-qwen":
+                    row = spans[hit[0]][0]
+                    if row not in fingerprints:
+                        text = db.execute("SELECT content FROM messages WHERE store_id=?", (row,)).fetchone()[0]
+                        fingerprints[row] = fingerprint(text) if text and not is_notice(text) else None
+                    mark = fingerprints[row]
+                    if not mark:
+                        continue
+                    if mark not in seen:
+                        seen.add(mark)
+                        distinct.append(hit)
+                else:
+                    distinct.append(hit)
+                scoped.append(hit)
+            if len(distinct) >= 30:
+                minimum = passage_cutoff(distinct, floor, provider)
+        # Count identical messages once for the cutoff but keep every source reference.
+        if provider == "local-qwen":
+            accepted = relevant_passages(distinct, query, provider)
+            allowed = {fingerprints[spans[key][0]] for key, *_ in accepted}
+            return [spans[key] for key, *_ in scoped
+                    if fingerprints[spans[key][0]] in allowed], False
         return [spans[key] for key, *_ in relevant_passages(scoped, query)], False
 
     def _rank(self, query, mode, source, role, project, since, until):
@@ -144,6 +170,19 @@ class DesktopSearch:
                     # An unavailable model must never cause semantic-only search
                     # to silently switch to lexical results.
                     degraded = True
+        config = self.items.core._config
+        if mode == "auto" and config.embedding_provider == "local-qwen" and safe and '"' not in query:
+            from .service_keywords import keywords, supplements
+            forms = keywords(query, config.local_qwen_home)
+            if forms:
+                try:
+                    with self._reader() as db:
+                        ids = supplements(db, forms, where, args)
+                    terms = tuple(word for group in forms for word in sorted(group))
+                    for key in ids:
+                        ranked.setdefault(key, terms)
+                except sqlite3.OperationalError:
+                    degraded = True
         return list(ranked.items())[:MAX_ROWS], degraded, len(ranked) > MAX_ROWS
 
     def _hit(self, key, start, terms, filters):
@@ -164,13 +203,16 @@ class DesktopSearch:
                 or (since is not None and (observed is None or observed < since))
                 or (until is not None and (observed is None or observed >= until))):
             return
+        kind = "text" if start is None else "semantic"
+        if isinstance(start, tuple):
+            terms, start, kind = start, None, "keyword"
         offset = max(0, _anchor(text, terms) - 120) if start is None else start
         if len(text) <= 400 and start is None:
             offset = 0
         if not 0 <= offset < len(text):
             return
         hit = dict(ref=self.items._reference(row), origin=origin, offset=offset,
-                   content=text[offset:offset+400], match_type="text" if start is None else "semantic",
+                   content=text[offset:offset+400], match_type=kind,
                    fingerprint=fingerprint(text).hex(), total_chars=len(text))
         reply = self.items._reply(origin)
         if reply:
@@ -211,6 +253,31 @@ class DesktopSearch:
             self.pages[token] = (now + 900, signature, rows, degraded, truncated)
             more = f"{token}:{index}"
         return dict(hits=hits, degraded=degraded, truncated=truncated, cursor=more)
+
+    def recall(self, *, query, limit=6):
+        """Keep MCP and prompt adapters on the same scoped ranking as the app."""
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ItemError("invalid_request")
+        query = _text(query, 4096).strip()
+        filters = (query, "auto", "", "", "", None, None)
+        rows, degraded, truncated = self._rank(*filters)
+        terms = extract_search_terms(sanitize_fts5_query(query))
+        hits = []
+        seen = set()
+        for key, start in rows[:500]:
+            hit = self._hit(key, start, terms, filters)
+            if not hit or hit["fingerprint"] in seen:
+                continue
+            seen.add(hit["fingerprint"])
+            arm = {"text": "fts", "semantic": "chunk", "keyword": "keyword"}[hit["match_type"]]
+            hit["arms"] = [arm]
+            hits.append(hit)
+            if len(hits) >= limit:
+                break
+        coverage = "none" if degraded else "full"
+        if truncated or (len(rows)>500 and len(hits)<limit):
+            coverage = "bounded"
+        return dict(hits=hits, degraded=degraded, coverage={"fts":"ok", "chunk":coverage})
 
     def neighbors(self, *, ref):
         """One verified neighbor per direction. Never leave the original thread."""

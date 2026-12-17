@@ -45,9 +45,8 @@ struct Overview: View {
                     Text("Laufende Indexierung").font(.headline)
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
-                            InfoRow("Modell", value: status.embeddings == "local-e5" ?
-                                    "Multilingual E5 Small" : status.embeddings == "disabled" ? "Deaktiviert" : status.embeddings)
-                            if let backend = status.e5_backend {
+                            InfoRow("Modell", value: status.modelName)
+                            if let backend = status.backend {
                                 InfoRow("Ausführung", value: backend == "mlx" ? "MLX · Apple GPU" : backend.uppercased())
                             }
                             if let pending = status.pending_messages {
@@ -86,7 +85,7 @@ private struct CountsView: View {
             }
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
-                    InfoRow("Nachrichten mit E5-Vektoren",
+                    InfoRow("Nachrichten mit Vektoren",
                             value: "\(data.covered.formatted()) von \(data.conversations.formatted())")
                     if data.conversations > 0 {
                         ProgressView(value: Double(data.covered), total: Double(data.conversations))
@@ -98,7 +97,7 @@ private struct CountsView: View {
                                     value: "\(count.covered.formatted()) von \(count.messages.formatted())")
                         }
                     }
-                    InfoRow("Ohne E5-Vektor", value: data.missing.formatted())
+                    InfoRow("Ohne Vektor", value: data.missing.formatted())
                 }.padding(12)
             }
             Text("Gezählt werden freigegebene Textnachrichten ohne Werkzeugaufrufe und erkannte Systemmeldungen. Ein Vektor pro Nachricht genügt für die Abdeckung.")

@@ -1,4 +1,4 @@
-"""A profile-local, versioned cache for unfiltered E5 passage searches."""
+"""A profile-local, versioned cache for local passage searches."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .packed_archive import physical_messages
 from .vector_store import KNNResult, _load_numpy
 
 
-def score_floor(query):
+def score_floor(query, provider="local-e5"):
     """Minimum cosine for a meaningful semantic search, independent of rank."""
     query = query.strip()
     words = re.findall(r"[^\W_]+", query)
@@ -23,21 +23,37 @@ def score_floor(query):
     # tail. A fixed reference rank keeps the cutoff independent of UI limit.
     if len(words) == 1 and any(c.isdigit() for c in words[0]):
         return None
+    if provider == "local-qwen":
+        return 0.75 if len(words) == 1 else 0.55
     return 0.88 if len(words) == 1 else 0.81
 
 
 REFERENCE_GAP = 0.012
 
 
-def relevant_passages(ranked_rows, query):
-    """Filter raw E5 cosines before rank fusion loses their magnitude."""
-    floor = score_floor(query)
-    if floor is None:
-        return []
+def reference_gap(provider):
+    return 0.02 if provider == "local-qwen" else REFERENCE_GAP
+
+
+def passage_cutoff(ranked_rows, floor, provider="local-e5"):
+    if provider == "local-qwen" and ranked_rows:
+        # A strong leading passage should not bring a long unrelated tail.
+        floor = max(floor, ranked_rows[0][1] - 0.12)
     if len(ranked_rows) >= 30:
         # Repeated near-identical passages can occupy the entire shortlist.
         # Do not let those raise the threshold above even a perfect match.
-        floor = max(floor, min(0.94, ranked_rows[29][1] + REFERENCE_GAP))
+        return max(floor, min(0.94, ranked_rows[29][1] + reference_gap(provider)))
+    return floor
+
+
+def relevant_passages(ranked_rows, query, provider="local-e5"):
+    """Filter raw cosines before rank fusion loses their magnitude."""
+    floor = score_floor(query, provider)
+    if floor is None:
+        return []
+    floor = passage_cutoff(ranked_rows, floor, provider)
+    if provider == "local-qwen" and ranked_rows and ranked_rows[0][1] < 0.60:
+        ranked_rows = ranked_rows[:3]
     return [row for row in ranked_rows if math.isfinite(row[1]) and row[1] >= floor]
 
 
@@ -66,15 +82,16 @@ class PassageCache:
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("BEGIN")
             row = db.execute("""
-                SELECT identity_hash,data_version FROM lcm_embedding_profile
+                SELECT identity_hash,data_version,dim FROM lcm_embedding_profile
                  WHERE task='chunk' AND active=1 AND archived_at IS NULL
-                   AND provider='local-e5' AND dim=384 AND dtype='float32' AND byteorder='little'
+                   AND ((provider='local-e5' AND dim=384) OR (provider='local-qwen' AND dim=1024))
+                   AND dtype='float32' AND byteorder='little'
                  ORDER BY registered_at DESC,identity_hash DESC LIMIT 1
             """).fetchone()
             if not row:
                 self.snapshot = None
                 return
-            identity, version = row
+            identity, version, dim = row
             old = self.snapshot
             if old and (identity, version) == (old.identity, old.version):
                 return
@@ -89,7 +106,7 @@ class PassageCache:
             """, (identity,)).fetchone()[0]
             # Limit resident float data to 768 MiB. Keep LCM's bounded-memory
             # path for larger profiles and cases without NumPy.
-            if not 0 < count <= 524288:
+            if not 0 < count * dim * 4 <= 768 * 1024**2:
                 self.snapshot = None
                 return
             # Every publication advances data_version. An insert also grows
@@ -110,11 +127,11 @@ class PassageCache:
                  ORDER BY v.rowid
             """, (high, identity))
             while batch := rows.fetchmany(8192):
-                if any(len(r[2]) != 384 * 4 for r in batch) or loaded + len(batch) > count:
+                if any(len(r[2]) != dim * 4 for r in batch) or loaded + len(batch) > count:
                     self.snapshot = None
                     return
                 ids = tuple(r[1] for r in batch)
-                matrix = np.frombuffer(b"".join(r[2] for r in batch), dtype="<f4").reshape(-1, 384)
+                matrix = np.frombuffer(b"".join(r[2] for r in batch), dtype="<f4").reshape(-1, dim)
                 if not np.isfinite(matrix).all():
                     self.snapshot = None
                     return

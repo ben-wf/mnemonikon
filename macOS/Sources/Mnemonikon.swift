@@ -80,7 +80,7 @@ struct ShowArchive: View {
 struct StateDot: View {
     var archive: Archive
     var body: some View {
-        Circle().fill(archive.online ? (archive.status?.e5_backend == "offline" ? .orange : .green)
+        Circle().fill(archive.online ? (archive.status?.backend == "offline" ? .orange : .green)
                       : archive.refreshing ? .orange : Color.secondary)
             .frame(width: 8, height: 8).accessibilityHidden(true)
     }

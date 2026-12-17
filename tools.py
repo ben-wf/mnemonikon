@@ -4509,7 +4509,7 @@ def _lcm_recall_chunk_arm(
     if getattr(engine, "_service_search", False):
         from .service_vectors import relevant_passages
 
-        ranked_rows = relevant_passages(ranked_rows, engine._service_query)
+        ranked_rows = relevant_passages(ranked_rows, engine._service_query, engine._config.embedding_provider)
     if coverage == "none" or not ranked_rows:
         return [], coverage, knn_results.scanned, knn_results.total
     raw_hits = _run_within_deadline(
@@ -4952,7 +4952,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
         # Keep RRF/recency within each group. A vector-only result must never
         # displace a lexical match, even when the caller asks for just one.
         ordered.sort(key=lambda entry: fts_arm_index not in entry["ranks"])
-    elif (fts_arm_index is not None and getattr(engine._config, "embedding_provider", "") == "local-e5"
+    elif (fts_arm_index is not None and getattr(engine._config, "embedding_provider", "") in {"local-e5", "local-qwen"}
           and not any(fts_arm_index in entry["ranks"] for entry in ordered[:limit])):
         # New tool outputs have no automatic chunk vote. In native mixed
         # recall, keep one literal diagnostic ahead of vector-only results.

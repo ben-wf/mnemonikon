@@ -1622,6 +1622,40 @@ def _load_fastembed():
     return TextEmbedding
 
 
+class LocalQwenProvider(LocalE5Provider):
+    """Pinned MLX embedding worker. Uses the same local pipe protocol as E5."""
+
+    provider_id = "local-qwen"
+    model_name = "Qwen/Qwen3-Embedding-0.6B"
+    dim = 1024
+
+    def __init__(self, model, timeout, *, home=""):
+        if model != self.model_name:
+            raise ProviderUnavailable("local-qwen requires " + self.model_name)
+        self.model_id = model
+        self.timeout = float(timeout)
+        self.runtime = None
+        self.use_mlx = True
+        self.directory = Path(home or "~/.mnemonikon").expanduser().absolute() / "tools/qwen"
+        self.python = self.directory / "venv/bin/python"
+        self.model_dir = self.directory / "model"
+
+    def worker_command(self, *, stream=False, mlx=False):
+        worker = Path(__file__).with_name("local_qwen_worker.py")
+        return [str(self.python), "-IB", str(worker), str(self.model_dir)] + (["--stream"] if stream else [])
+
+    def _request(self, texts, kind, timeout, *, slice_seconds=None):
+        job = {"texts": texts, "kind": kind, "slice_seconds": slice_seconds}
+        if self.runtime is not None:
+            return self.runtime.request(job, timeout)
+        try:
+            result = subprocess.run(self.worker_command(), input=json.dumps(job), text=True,
+                                    capture_output=True, timeout=timeout, check=True)
+            return json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise EmbeddingProviderError("Local Qwen worker unavailable") from exc
+
+
 class FastembedProvider(_ResilientProvider):
     provider_id = "fastembed"
 
@@ -1838,6 +1872,10 @@ def resolve_provider(
                 getattr(config, "embedding_max_batch_items", _VOYAGE_MAX_BATCH_ITEMS)
             ),
         )
+    if provider == "local-qwen":
+        local = LocalQwenProvider(model, timeout, home=getattr(config, "local_qwen_home", ""))
+        local.runtime = getattr(config, "_local_e5_runtime", None)
+        return local
     if provider == "local-e5":
         local = LocalE5Provider(model, timeout, home=getattr(config, "local_e5_home", ""))
         local.runtime = getattr(config, "_local_e5_runtime", None)
@@ -1854,7 +1892,7 @@ def resolve_provider(
             model, timeout=timeout, spend_guard=spend_guard
         )
     raise ProviderUnavailable(
-        f"Unsupported embedding provider {provider!r}; use voyage, ollama, local-e5, or fastembed"
+        f"Unsupported embedding provider {provider!r}; use voyage, ollama, local-e5, local-qwen, or fastembed"
     )
 
 

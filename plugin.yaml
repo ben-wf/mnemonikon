@@ -283,7 +283,7 @@ config_schema:
   embedding_auto_index:
     type: bool
     label: "Automatically index new archive text"
-    description: "With local-e5, index new conversation text and leaf summaries, skipping tool calls, results and known notices in the background. Requires embedding warmup."
+    description: "With local-e5 or local-qwen, index new conversation text and leaf summaries, skipping tool calls, results and known notices in the background. Requires embedding warmup."
     default: false
   embeddings_enabled:
     type: bool
@@ -293,7 +293,7 @@ config_schema:
   embedding_provider:
     type: str
     label: "Embedding provider"
-    description: "Embedding provider: voyage, ollama, fastembed or local-e5."
+    description: "Embedding provider: voyage, ollama, fastembed, local-e5 or local-qwen."
     default: ""
   embedding_model:
     type: str

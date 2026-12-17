@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "1.0.14",
+  "contract_version": "1.0.15",
   "boundary": "host-owned",
   "imported_api_validation": "observed-coverage-only",
   "description": "Hermes-LCM is a source-installed Hermes Agent plugin. Hermes Agent owns the Python environment and dependency resolution; the plugin declares the host and optional feature imports it consumes without creating a second package installer or lock.",
@@ -101,7 +101,7 @@
     "mlx": {
       "distribution": "mlx",
       "availability": "optional",
-      "scope": "Local E5 subprocess on Apple Silicon only",
+      "scope": "Local E5 and Qwen subprocesses on Apple Silicon",
       "version_policy": "Tested with mlx and mlx-metal 0.32.5 in the separate offline worker environment",
       "imported_api": [
         "mlx.core.metal.is_available",
@@ -109,6 +109,12 @@
         "mlx.core.load",
         "mlx.core.eval",
         "mlx.core.fast.layer_norm",
+        "mlx.core.fast.rms_norm",
+        "mlx.core.fast.rope",
+        "mlx.core.arange",
+        "mlx.core.concatenate",
+        "mlx.core.sigmoid",
+        "mlx.core.split",
         "mlx.core.fast.scaled_dot_product_attention",
         "mlx.core.addmm",
         "mlx.core.array",
@@ -117,6 +123,13 @@
         "mlx.core.float16",
         "mlx.core.float32"
       ]
+    },
+    "tokenizers": {
+      "distribution": "tokenizers",
+      "availability": "optional",
+      "scope": "Local Qwen subprocess only",
+      "version_policy": "Tested with tokenizers 0.22.2 and a pinned tokenizer.json",
+      "imported_api": ["tokenizers.Tokenizer.from_file"]
     },
     "numpy": {
       "distribution": "numpy",

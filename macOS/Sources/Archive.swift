@@ -1,6 +1,24 @@
 import AppKit
 import Observation
 
+enum AppVisibility: String, CaseIterable {
+    case both, dock, menu
+    var title: String {
+        switch self {
+        case .both: "Dock und Menüleiste"
+        case .dock: "Nur Dock"
+        case .menu: "Nur Menüleiste"
+        }
+    }
+
+    var policy: NSApplication.ActivationPolicy { self == .menu ? .accessory : .regular }
+    var hasMenu: Bool { self != .dock }
+
+    static func saved(in defaults: UserDefaults?) -> Self {
+        Self(rawValue: defaults?.string(forKey: "appVisibility") ?? "") ?? .both
+    }
+}
+
 enum Screen: String, CaseIterable {
     case search = "Suche", status = "Archivstatus", privacy = "Datenschutz"
     var symbol: String {
@@ -18,6 +36,40 @@ final class Archive {
     var profiles: [String]
     private(set) var profile: String
     let home: URL
+    private let defaults: UserDefaults?
+    private(set) var visibility: AppVisibility
+
+    var visibilityChoice: AppVisibility {
+        get { visibility }
+        set {
+            guard newValue != visibility else { return }
+            // Restore the Dock before allowing removal of the last menu item.
+            let chosen: AppVisibility
+            if let app = NSApp, app.activationPolicy() != newValue.policy {
+                let keyWindow = app.keyWindow
+                chosen = app.setActivationPolicy(newValue.policy) ? newValue : .both
+                if let keyWindow {
+                    Task { @MainActor in
+                        guard keyWindow.isVisible else { return }
+                        app.activate(ignoringOtherApps: true)
+                        keyWindow.makeKeyAndOrderFront(nil)
+                    }
+                }
+            } else {
+                chosen = newValue
+            }
+            visibility = chosen
+            defaults?.set(chosen.rawValue, forKey: "appVisibility")
+        }
+    }
+
+    var menuInserted: Bool {
+        get { visibility.hasMenu }
+        set {
+            // macOS may also remove a menu extra when dragged out of the bar.
+            if newValue != visibility.hasMenu { visibilityChoice = newValue ? .both : .dock }
+        }
+    }
     private(set) var status: Status?
     private(set) var updated: Date?
     private(set) var size: Int64?
@@ -41,11 +93,19 @@ final class Archive {
     @ObservationIgnored private var lookup: Task<Void, Never>?
     @ObservationIgnored private var detail: Task<Void, Never>?
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mnemonikon")) {
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mnemonikon"),
+         defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        visibility = AppVisibility.saved(in: defaults)
         self.home = home
         let available = Client.profiles(at: home)
         profiles = available
-        profile = available.count == 1 ? available[0] : ""
+        if let saved = defaults?.string(forKey: "selectedProfile"), Client.valid(saved) {
+            // Keep a saved but offline profile. Never switch silently to a different archive.
+            profile = saved
+        } else {
+            profile = available.count == 1 ? available[0] : ""
+        }
     }
 
     var client: Client { Client(home: home, profile: profile) }
@@ -111,6 +171,7 @@ final class Archive {
         refreshing = false
         clear()
         profile = name
+        defaults?.set(name, forKey: "selectedProfile")
         status = nil
         connectionError = nil
         updated = nil

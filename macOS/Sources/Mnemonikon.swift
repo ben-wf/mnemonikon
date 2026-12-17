@@ -7,6 +7,13 @@ extension Color {
 
 @MainActor
 final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let visibility = AppVisibility.saved(in: .standard)
+        if NSApp.activationPolicy() != visibility.policy {
+            NSApp.setActivationPolicy(visibility.policy)
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
@@ -25,7 +32,7 @@ private struct WindowPolicy: NSViewRepresentable {
 @main
 struct Mnemonikon: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
-    @State private var archive = Archive()
+    @State private var archive = Archive(defaults: .standard)
 
     var body: some Scene {
         Window("Mnemonikon", id: "archive") {
@@ -45,7 +52,10 @@ struct Mnemonikon: App {
                 Button("Status aktualisieren") { archive.refresh() }.keyboardShortcut("r")
             }
         }
-        MenuBarExtra {
+        Settings {
+            PreferencesView(archive: archive)
+        }
+        MenuBarExtra(isInserted: $archive.menuInserted) {
             Text("Mnemonikon · \(archive.state)")
             if let status = archive.status {
                 Text("\(status.profile) · \(status.messages.formatted()) Archivzeilen")
@@ -61,6 +71,7 @@ struct Mnemonikon: App {
             ShowArchive(archive: archive, title: "Archivstatus anzeigen", screen: .status)
             Button("Status aktualisieren") { archive.refresh() }.disabled(archive.refreshing)
             Divider()
+            PreferencesButton()
             Button("Mnemonikon beenden") { NSApplication.shared.terminate(nil) }
         } label: {
             Image(systemName: archive.online ? "square.3.layers.3d" : "exclamationmark.triangle")
@@ -140,14 +151,7 @@ struct RootView: View {
                             .buttonStyle(.borderless).disabled(archive.refreshing)
                             .help("Status aktualisieren (⌘R)")
                     }
-                    if !archive.profiles.isEmpty {
-                        Picker("Profil", selection: $archive.profileChoice) {
-                            if !archive.profiles.contains(archive.profile) {
-                                Text(archive.profile.isEmpty ? "Auswählen" : archive.profile).tag(archive.profile)
-                            }
-                            ForEach(archive.profiles, id: \.self) { Text($0).tag($0) }
-                        }.font(.callout)
-                    }
+                    PreferencesButton().buttonStyle(.borderless).font(.callout)
                 }.padding(16)
             }.navigationSplitViewColumnWidth(min: 186, ideal: 205, max: 260)
         } detail: {
@@ -197,9 +201,12 @@ struct Disconnected: View {
             if !archive.refreshing {
                 Text(archive.connectionError ?? (archive.profiles.isEmpty
                     ? "Starte den lokalen Mnemonikon-Dienst und aktualisiere die Profilliste."
-                    : "Wähle unten links das lokale Profil für dieses Fenster."))
+                    : "Wähle in den Einstellungen ein lokales Profil."))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
-                Button("Erneut prüfen") { archive.refresh() }.controlSize(.large)
+                HStack {
+                    PreferencesButton()
+                    Button("Erneut prüfen") { archive.refresh() }
+                }.controlSize(.large)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

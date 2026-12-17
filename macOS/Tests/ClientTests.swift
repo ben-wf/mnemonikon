@@ -52,7 +52,24 @@ struct ClientTests {
             fatalError("Long request accepted")
         } catch ConnectionProblem.longQuery {}
 
-        let archive = Archive(home: home)
+        let suite = "mnemonikon-tests-" + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let archive = Archive(home: home, defaults: preferences)
+        precondition(archive.visibility == .both && archive.menuInserted)
+        for option in AppVisibility.allCases {
+            archive.visibilityChoice = option
+            let reopened = Archive(home: home, defaults: preferences)
+            precondition(reopened.visibility == option)
+            precondition(reopened.menuInserted || reopened.visibility.policy == .regular)
+        }
+        archive.visibilityChoice = .menu
+        archive.menuInserted = false
+        precondition(archive.visibility == .dock)
+        archive.menuInserted = true
+        precondition(archive.visibility == .both)
+        preferences.set("invalid", forKey: "appVisibility")
+        precondition(Archive(home: home, defaults: preferences).visibility == .both)
         archive.refresh()
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.online)
@@ -73,6 +90,11 @@ struct ClientTests {
         archive.profileChoice = "absent"
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(!archive.online && archive.results == nil && archive.query.isEmpty && archive.page == nil)
+        let restored = Archive(home: home, defaults: preferences)
+        precondition(restored.profile == "absent" && restored.query.isEmpty)
+        restored.profileChoice = "sample"
+        while restored.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(restored.online && Archive(home: home, defaults: preferences).profile == "sample")
         let run = home.appendingPathComponent("run").path
         guard chmod(run, 0o755) == 0 else { fatalError() }
         defer { chmod(run, 0o700) }

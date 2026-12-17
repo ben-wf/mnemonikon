@@ -1,0 +1,246 @@
+import SwiftUI
+
+struct SearchView: View {
+    @Bindable var archive: Archive
+    @FocusState private var focused: Bool
+    var idle: Bool { archive.results == nil && !archive.searching && archive.searchError == nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if idle {
+                Spacer()
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92)
+                    .shadow(color: Color.iris.opacity(0.13), radius: 16, y: 7)
+                Text("Gedächtnis durchsuchen").font(.system(size: 28, weight: .semibold))
+                    .padding(.top, 14)
+                Text("Finde eine Nachricht mit Stichworten oder einer Frage.")
+                    .foregroundStyle(.secondary).font(.title3).padding(.top, 6)
+            }
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Suchbegriff oder Frage", text: Binding(get: { archive.query }, set: {
+                    guard $0 != archive.query else { return }
+                    archive.query = $0
+                    if archive.searching || archive.searchError != nil || archive.results != nil { archive.resetResults() }
+                })).textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit { search() }
+                    .disableAutocorrection(true)
+                    .onExitCommand { archive.clear() }
+                if !archive.query.isEmpty {
+                    Button { archive.clear() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Suche löschen")
+                }
+                Button { search() } label: {
+                    Image(systemName: "arrow.right").font(.body.bold()).frame(width: 22, height: 24)
+                }.buttonStyle(.borderedProminent).disabled(archive.trimmed.isEmpty || archive.searching)
+                    .help("Suchen (↩)")
+            }
+            .font(.system(size: 16)).padding(.leading, 17).padding(.trailing, 9).padding(.vertical, 9)
+            .background(.background, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(focused ? Color.iris : Color.secondary.opacity(0.3),
+                                                           lineWidth: focused ? 1.6 : 1))
+            .shadow(color: .black.opacity(0.055), radius: 8, y: 3)
+            .frame(maxWidth: idle ? 570 : .infinity)
+            .padding(.horizontal, 28).padding(.vertical, idle ? 24 : 16)
+            if idle {
+                Label("Lokales Archiv · \(archive.status?.messages.formatted() ?? "–") Nachrichten",
+                      systemImage: "lock").foregroundStyle(.secondary).font(.callout)
+                Spacer()
+                Spacer().frame(height: 40)
+            } else if archive.searching {
+                Spacer()
+                ProgressView("Durchsuche das Archiv …")
+                Spacer()
+            } else if let problem = archive.searchError {
+                Spacer()
+                Text(problem).foregroundStyle(.secondary)
+                Button("Erneut suchen") { search() }.padding()
+                Spacer()
+            } else if let result = archive.results {
+                ResultsView(archive: archive, result: result)
+            }
+        }
+        .onAppear { focused = true }
+        .onChange(of: archive.focusRequest) { focused = true }
+    }
+    private func search() {
+        guard !archive.trimmed.isEmpty else { return }
+        archive.submit()
+        focused = false
+    }
+}
+
+struct ResultsView: View {
+    @Bindable var archive: Archive
+    let result: Results
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("Herkunft", selection: $archive.source) {
+                    Text("Alle").tag("")
+                    Text("Hermes").tag("hermes")
+                    Text("Codex").tag("codex")
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 242)
+                    .onChange(of: archive.source) { archive.select(archive.hits.first?.passage) }
+                Spacer()
+                if result.degraded {
+                    Label("Eingeschränkte Suche", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).help("Der Dienst konnte nur einen Teil der Suche ausführen.")
+                }
+                Text("\(archive.hits.count) von \(result.hits.count) Treffern")
+                    .foregroundStyle(.secondary).help("Der Filter gilt für die bis zu 20 besten Treffer.")
+            }.padding(.horizontal, 28).padding(.bottom, 14)
+            Divider()
+            if archive.hits.isEmpty {
+                ContentUnavailableView("Keine Treffer", systemImage: "magnifyingglass",
+                    description: Text(result.hits.isEmpty ? "Probiere andere Begriffe oder eine kürzere Frage."
+                                      : "Unter den besten Treffern ist keine Nachricht aus dieser Quelle."))
+            } else {
+                HSplitView {
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            LazyVStack(spacing: 4) {
+                                ForEach(archive.hits) { hit in
+                                    let item = hit.passage
+                                    Button { archive.select(item) } label: {
+                                        HitView(item: item, selected: archive.selected?.ref == item.ref ||
+                                                archive.selected?.ref == hit.reply?.ref,
+                                                reply: hit.reply != nil)
+                                    }.buttonStyle(.plain).id(item.ref)
+                                }
+                            }.padding(9)
+                        }
+                        .onChange(of: archive.source) {
+                            if let first = archive.hits.first { reader.scrollTo(first.id, anchor: .top) }
+                        }
+                    }.frame(minWidth: 235, idealWidth: 300, maxWidth: 375)
+                    OriginalView(archive: archive).frame(minWidth: 355, maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
+struct HitView: View {
+    let item: Passage
+    let selected, reply: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Source(origin: item.origin)
+                Spacer()
+                if reply { Image(systemName: "bubble.left.and.bubble.right").help("Mit zugehöriger Antwort") }
+                Text(item.origin.speaker)
+            }.font(.callout).foregroundStyle(.secondary)
+            Text(verbatim: item.content.trimmingCharacters(in: .whitespacesAndNewlines))
+                .lineLimit(3).multilineTextAlignment(.leading).lineSpacing(2)
+            Text(item.origin.date).font(.caption).foregroundStyle(.secondary)
+        }.padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? Color.iris.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.iris.opacity(0.4) : .clear))
+        .contentShape(Rectangle())
+    }
+}
+
+struct Source: View {
+    let origin: Origin
+    var body: some View {
+        Text(origin.app).font(.callout.weight(.semibold))
+            .foregroundStyle(origin.source == "codex" ? Color.lagoon : Color.iris)
+    }
+}
+
+struct OriginalView: View {
+    let archive: Archive
+    @State private var copied = false
+    @State private var textCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if let item = archive.selected {
+                HStack {
+                    Source(origin: item.origin)
+                    Text("·  \(item.origin.speaker)  ·  \(item.origin.date)")
+                        .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer()
+                    if archive.page != nil {
+                        Button {
+                            archive.copy(item.ref)
+                            copied = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copied = false
+                            }
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "link")
+                        }.help("Mnemonikon-Referenz kopieren")
+                    }
+                }
+                if let hit = archive.hits.first(where: { $0.id == item.ref || $0.reply?.ref == item.ref }),
+                   let reply = hit.reply {
+                    Picker("Nachricht", selection: Binding(get: { item.ref }, set: {
+                        archive.select($0 == reply.ref ? reply : hit.passage)
+                    })) {
+                        Text("Nachricht").tag(hit.id)
+                        Text("Antwort").tag(reply.ref)
+                    }.pickerStyle(.segmented).labelsHidden()
+                }
+                if archive.loadingPage {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = archive.pageError {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("Erneut laden") { archive.select(item, offset: archive.pageOffset) }
+                } else if let page = archive.page {
+                    HStack {
+                        Label("Original · Nr. \(item.number)", systemImage: "checkmark.seal")
+                            .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                            .help("Referenz beim Abruf durch Mnemonikon geprüft")
+                        Spacer()
+                        Button {
+                            archive.copy(page.content)
+                            textCopied = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                textCopied = false
+                            }
+                        } label: {
+                            Label(textCopied ? "Kopiert" : (page.hasMore || page.offset > 0 ? "Abschnitt kopieren" : "Kopieren"),
+                                  systemImage: textCopied ? "checkmark" : "doc.on.doc")
+                        }.buttonStyle(.borderless)
+                    }
+                    Divider()
+                    ScrollView {
+                        Text(verbatim: page.content).textSelection(.enabled).font(.system(size: 15))
+                            .lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 5)
+                    }.id("\(item.ref)-\(page.offset)")
+                    if page.hasMore || page.offset > 0 {
+                        HStack {
+                            Button { archive.select(item, offset: max(0, page.offset - Page.size)) }
+                                label: { Image(systemName: "chevron.left") }
+                                .disabled(page.offset == 0).help("Vorheriger Abschnitt")
+                            Text("\(page.offset + 1)–\(page.end) von \(page.total_chars)").font(.caption)
+                            Button { archive.select(item, offset: page.end) }
+                                label: { Image(systemName: "chevron.right") }
+                                .disabled(!page.hasMore).help("Nächster Abschnitt")
+                            Spacer()
+                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == item.offset)
+                        }
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let project = item.origin.project {
+                            Label(project, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+                        }
+                        Label(item.origin.thread_id, systemImage: "bubble.left.and.text.bubble.right")
+                            .lineLimit(1).truncationMode(.middle)
+                    }.font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }.padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onChange(of: archive.selected?.ref) { copied = false; textCopied = false }
+            .onChange(of: archive.pageOffset) { textCopied = false }
+    }
+}

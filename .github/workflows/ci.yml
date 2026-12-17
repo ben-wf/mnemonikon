@@ -91,6 +91,12 @@ jobs:
           ulimit -n 1024
           python -m pytest tests/ -q
 
+      - name: Build and test the native Mac client
+        if: runner.os == 'macOS'
+        run: |
+          macOS/build.sh
+          PYTHON="$(command -v python)" macOS/test.sh
+
       - name: Run static validation
         run: |
           python scripts/validate_dependency_contract.py

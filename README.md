@@ -8,6 +8,7 @@ their sources. Codex keeps its own context management.
 
 | What you want | Where to start |
 | --- | --- |
+| Search a running profile from the Mac menu bar | [Build the native Mac app](macOS/README.md) and open Mnemonikon. |
 | Use LCM in Hermes only | [Install the plugin](#install-in-hermes). No service required. |
 | Replace Hermes LCM Ledger | [Migrate the plugin](#migrate-from-hermes-lcm-ledger). Keep your existing archive. |
 | Use Codex only | [Start the service](#start-the-local-service), then [connect Codex](#install-in-codex). |

@@ -1,0 +1,185 @@
+import AppKit
+import Observation
+
+enum Screen: String, CaseIterable {
+    case search = "Suche", status = "Archivstatus", privacy = "Datenschutz"
+    var symbol: String {
+        switch self {
+        case .search: "magnifyingglass"
+        case .status: "chart.bar.xaxis"
+        case .privacy: "lock.shield"
+        }
+    }
+}
+
+@MainActor @Observable
+final class Archive {
+    var screen: Screen = .search
+    var profiles: [String]
+    private(set) var profile: String
+    let home: URL
+    private(set) var status: Status?
+    private(set) var updated: Date?
+    private(set) var size: Int64?
+    private(set) var connectionError: String?
+    private(set) var refreshing = false
+    var query = ""
+    var source = ""
+    private(set) var results: Results?
+    private(set) var searchError: String?
+    private(set) var searching = false
+    private(set) var selected: Passage?
+    private(set) var page: Page?
+    private(set) var pageError: String?
+    private(set) var loadingPage = false
+    private(set) var pageOffset = 0
+    var focusRequest = 0
+    @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var lastCheck: Date?
+    @ObservationIgnored private var lastSocket: UInt64?
+    @ObservationIgnored private var health: Task<Void, Never>?
+    @ObservationIgnored private var lookup: Task<Void, Never>?
+    @ObservationIgnored private var detail: Task<Void, Never>?
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mnemonikon")) {
+        self.home = home
+        let available = Client.profiles(at: home)
+        profiles = available
+        profile = available.count == 1 ? available[0] : ""
+    }
+
+    var client: Client { Client(home: home, profile: profile) }
+    var online: Bool { status != nil }
+    var state: String {
+        if profile.isEmpty { return profiles.isEmpty ? "Kein Profil" : "Profil auswählen" }
+        if refreshing && !online { return "Verbinden …" }
+        if !online { return "Nicht verbunden" }
+        if status?.e5_backend == "offline" { return "E5 offline" }
+        if let n = status?.pending_messages, n > 0 { return "Indexierung läuft" }
+        return "Verbunden"
+    }
+    var hits: [Hit] {
+        (results?.hits ?? []).filter { source.isEmpty || $0.passage.origin.source == source }
+    }
+    var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    // A status request counts index rows. Avoid competing with interactive
+    // searches by checking the socket inode between infrequent refreshes.
+    func startMonitoring() {
+        guard monitor == nil else { return }
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self else { return }
+                let changed = self.lastSocket != self.client.socketIdentity
+                let interval: TimeInterval = self.online ? 300 : 60
+                if changed || (self.lastCheck?.timeIntervalSinceNow ?? -600) < -interval {
+                    self.refresh()
+                }
+            }
+        }
+    }
+
+    func choose(_ name: String) {
+        health?.cancel()
+        refreshing = false
+        clear()
+        profile = name
+        status = nil
+        connectionError = nil
+        updated = nil
+        size = nil
+        refresh()
+    }
+
+    func refresh() {
+        guard !refreshing else { return }
+        lastCheck = Date()
+        profiles = Client.profiles(at: home)
+        if profile.isEmpty, profiles.count == 1 { profile = profiles[0] }
+        guard !profile.isEmpty else { return }
+        lastSocket = client.socketIdentity
+        refreshing = true
+        let endpoint = client
+        health = Task {
+            do {
+                let value = try await endpoint.status()
+                guard !Task.isCancelled else { return }
+                if let old = status, old.archive_id != value.archive_id { clear() }
+                status = value
+                size = endpoint.databaseSize()
+                updated = Date()
+                connectionError = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                status = nil
+                clear()
+                connectionError = error.localizedDescription
+            }
+            refreshing = false
+        }
+    }
+
+    func clear() {
+        query = ""
+        resetResults()
+    }
+    func resetResults() {
+        lookup?.cancel()
+        results = nil
+        source = ""
+        searchError = nil
+        searching = false
+        select(nil)
+    }
+    func submit() {
+        guard online, !trimmed.isEmpty, !searching else { return }
+        resetResults()
+        searching = true
+        let endpoint = client, text = trimmed
+        lookup = Task {
+            do {
+                let value = try await endpoint.search(text)
+                guard !Task.isCancelled else { return }
+                results = value
+                select(value.hits.first?.passage)
+            } catch {
+                guard !Task.isCancelled else { return }
+                searchError = error.localizedDescription
+            }
+            searching = false
+        }
+    }
+    func select(_ passage: Passage?, offset: Int? = nil) {
+        detail?.cancel()
+        selected = passage
+        page = nil
+        pageError = nil
+        loadingPage = passage != nil
+        guard let passage else { return }
+        let start = offset ?? passage.offset
+        pageOffset = start
+        let endpoint = client
+        detail = Task {
+            do {
+                let value = try await endpoint.fetch(passage, at: start)
+                guard !Task.isCancelled else { return }
+                page = value
+            } catch {
+                guard !Task.isCancelled else { return }
+                if error as? ConnectionProblem == .expired {
+                    resetResults()
+                    searchError = error.localizedDescription
+                    return
+                }
+                pageError = error.localizedDescription
+            }
+            loadingPage = false
+        }
+    }
+    func copy(_ text: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+}

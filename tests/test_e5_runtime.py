@@ -189,3 +189,34 @@ def test_local_mlx_parity_when_configured(tmp_path, monkeypatch):
         for a, b in zip(cpu["spans"], mlx["spans"], strict=True):
             assert a[:2] == b[:2]
             compare(a[2], b[2])
+
+
+def test_recover_idle_worker_without_sending_new_messages(runtime):
+    import asyncio
+    from hermes_lcm.service import ProfileService
+
+    async def run():
+        service = ProfileService.__new__(ProfileService)
+        runtime.mlx_command = runtime.command.copy()
+        runtime.request(None, 5)
+        first = runtime.process
+        stop = asyncio.Event()
+        maintenance = asyncio.create_task(service.maintain_e5(runtime, stop, interval=.02))
+        try:
+            for index in range(2):
+                with pytest.raises(EmbeddingProviderError):
+                    await asyncio.to_thread(runtime.request, {"texts": ["slow"]}, .05)
+                assert first.poll() is not None
+                async with asyncio.timeout(5):
+                    while runtime.backend == "offline":
+                        await asyncio.sleep(.01)
+                assert runtime.backend == ("mlx" if index == 0 else "cpu")
+                first = runtime.process
+                await asyncio.sleep(.05)
+                assert runtime.process is first
+        finally:
+            stop.set()
+            await maintenance
+        assert runtime.request({"texts": ["fresh"]}, 5)[0]["value"] == "fresh"
+
+    asyncio.run(run())

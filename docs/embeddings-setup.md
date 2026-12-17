@@ -153,8 +153,11 @@ in FP32. Both paths use the same local weights, tokenizer, passage boundaries,
 rebuild is required when switching backends. Close rankings may change
 slightly. Keep the provider, model ID and actual weights unchanged.
 
-If MLX fails, the service switches to a separate CPU process until the
-next service restart. It retries the request within the original time budget.
+The service checks worker readiness every ten seconds, even with no new
+messages. A single query timeout discards the old stream and allows a
+fresh MLX start. Two MLX request timeouts within five minutes, a failed
+warmup or a worker crash switch the service to a separate CPU process until
+the next service restart. Failed recovery attempts back off up to five minutes.
 A short search can time out during recovery. The indexer resumes unfinished
 work on a later pass. Standalone providers also retry on CPU for the
 remaining lifetime of the provider. No packages are installed at runtime.

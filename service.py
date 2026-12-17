@@ -255,10 +255,35 @@ class ProfileService:
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
 
+    async def maintain_e5(self, runtime, shutdown, *, interval=10):
+        """Recover even with an empty indexing queue and no incoming queries."""
+        from .embedding_provider import EmbeddingProviderError
+
+        delay = interval
+        while not shutdown.is_set():
+            try:
+                await asyncio.wait_for(shutdown.wait(), timeout=delay)
+                return
+            except asyncio.TimeoutError:
+                pass
+            if runtime.backend != "offline":
+                delay = interval
+                continue
+            try:
+                # The worker lock serializes this with real requests. None
+                # only completes startup, never sends text or moves a cursor.
+                await asyncio.to_thread(runtime.request, None, 30)
+            except EmbeddingProviderError:
+                delay = min(delay * 2, 300)
+            else:
+                delay = interval
+
     async def run(self, sock, shutdown):
         server = await asyncio.start_unix_server(self.accept, sock=sock, limit=MAX_BYTES)
         sync = asyncio.create_task(self.sync_deletions()) if self.retention else None
         worker = asyncio.create_task(self.index()) if self.config.embedding_auto_index else None
+        runtime = getattr(self.config, "_local_e5_runtime", None)
+        recovery = asyncio.create_task(self.maintain_e5(runtime, shutdown)) if runtime else None
         try:
             await shutdown.wait()
         finally:
@@ -272,6 +297,8 @@ class ProfileService:
                 await sync
             if worker:
                 await worker
+            if recovery:
+                await recovery
 
 
 async def serve(home, profile, e5_home=None, *, ledger_history=False, retention=None):

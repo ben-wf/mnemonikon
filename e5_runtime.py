@@ -23,6 +23,7 @@ class E5Runtime:
         self.process = None
         self.ready = False
         self.closed = False
+        self.last_mlx_timeout = None
 
     @property
     def backend(self):
@@ -111,8 +112,17 @@ class E5Runtime:
                     gpu_deadline = deadline - min(10, timeout / 2) if job is None else deadline
                     return self._exchange(job, gpu_deadline)
                 except (OSError, ValueError) as exc:
-                    if isinstance(exc, TimeoutError) and not self.ready and job is not None:
-                        raise
+                    if isinstance(exc, TimeoutError) and job is not None:
+                        if not self.ready:
+                            raise
+                        # A single short query deadline is not evidence that
+                        # Metal is broken. Discard its stream and allow one
+                        # clean MLX start. Repeated timeouts switch to CPU.
+                        now = time.monotonic()
+                        previous = self.last_mlx_timeout
+                        self.last_mlx_timeout = now
+                        if previous is None or now - previous >= 300:
+                            raise
                     self._stop()
                     self.mlx_command = None
                     if time.monotonic() >= deadline:

@@ -141,7 +141,7 @@ struct RootView: View {
                             .help("Status aktualisieren (⌘R)")
                     }
                     if !archive.profiles.isEmpty {
-                        Picker("Profil", selection: Binding(get: { archive.profile }, set: archive.choose)) {
+                        Picker("Profil", selection: $archive.profileChoice) {
                             if !archive.profiles.contains(archive.profile) {
                                 Text(archive.profile.isEmpty ? "Auswählen" : archive.profile).tag(archive.profile)
                             }

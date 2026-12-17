@@ -18,11 +18,7 @@ struct SearchView: View {
             }
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Suchbegriff oder Frage", text: Binding(get: { archive.query }, set: {
-                    guard $0 != archive.query else { return }
-                    archive.query = $0
-                    if archive.searching || archive.searchError != nil || archive.results != nil { archive.resetResults() }
-                })).textFieldStyle(.plain)
+                TextField("Suchbegriff oder Frage", text: $archive.searchText).textFieldStyle(.plain)
                     .focused($focused)
                     .onSubmit { search() }
                     .disableAutocorrection(true)
@@ -153,7 +149,7 @@ struct Source: View {
 }
 
 struct OriginalView: View {
-    let archive: Archive
+    @Bindable var archive: Archive
     @State private var copied = false
     @State private var textCopied = false
 
@@ -180,9 +176,7 @@ struct OriginalView: View {
                 }
                 if let hit = archive.hits.first(where: { $0.id == item.ref || $0.reply?.ref == item.ref }),
                    let reply = hit.reply {
-                    Picker("Nachricht", selection: Binding(get: { item.ref }, set: {
-                        archive.select($0 == reply.ref ? reply : hit.passage)
-                    })) {
+                    Picker("Nachricht", selection: $archive.selectedReference) {
                         Text("Nachricht").tag(hit.id)
                         Text("Antwort").tag(reply.ref)
                     }.pickerStyle(.segmented).labelsHidden()

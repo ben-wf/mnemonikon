@@ -63,6 +63,31 @@ final class Archive {
     }
     var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    // Writable key paths keep SwiftUI from having to adapt an actor-isolated
+    // method reference to a Binding setter on older Swift 6 compilers.
+    var profileChoice: String {
+        get { profile }
+        set { if newValue != profile { choose(newValue) } }
+    }
+    var searchText: String {
+        get { query }
+        set {
+            guard newValue != query else { return }
+            query = newValue
+            if searching || searchError != nil || results != nil { resetResults() }
+        }
+    }
+    var selectedReference: String {
+        get { selected?.ref ?? "" }
+        set {
+            guard newValue != selected?.ref else { return }
+            for hit in hits {
+                if hit.id == newValue { select(hit.passage); return }
+                if let reply = hit.reply, reply.ref == newValue { select(reply); return }
+            }
+        }
+    }
+
     // A status request counts index rows. Avoid competing with interactive
     // searches by checking the socket inode between infrequent refreshes.
     func startMonitoring() {

@@ -35,18 +35,21 @@ struct ClientTests {
         archive.refresh()
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.online)
-        archive.query = "Leuchtturm"
+        archive.searchText = "Leuchtturm"
         archive.submit()
         archive.clear()
         try await Task.sleep(for: .milliseconds(100))
         precondition(archive.results == nil && archive.selected == nil && archive.page == nil)
-        archive.query = "Leuchtturm"
+        archive.searchText = "Leuchtturm"
         archive.submit()
         while archive.searching || archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.page != nil)
+        archive.selectedReference = question.reply!.ref
+        while archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.page?.content == answer.content)
         archive.source = "codex"
         precondition(archive.hits.count == 1)
-        archive.choose("absent")
+        archive.profileChoice = "absent"
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(!archive.online && archive.results == nil && archive.query.isEmpty && archive.page == nil)
         let run = home.appendingPathComponent("run").path

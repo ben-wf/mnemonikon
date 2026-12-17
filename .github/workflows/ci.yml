@@ -86,16 +86,16 @@ jobs:
                   return {}
           STUB
 
-      - name: Run pytest under low file descriptor limit
-        run: |
-          ulimit -n 1024
-          python -m pytest tests/ -q
-
       - name: Build and test the native Mac client
         if: runner.os == 'macOS'
         run: |
           macOS/build.sh
           PYTHON="$(command -v python)" macOS/test.sh
+
+      - name: Run pytest under low file descriptor limit
+        run: |
+          ulimit -n 1024
+          python -m pytest tests/ -q
 
       - name: Run static validation
         run: |

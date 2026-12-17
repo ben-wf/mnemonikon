@@ -70,6 +70,31 @@ struct SearchView: View {
 struct ResultsView: View {
     @Bindable var archive: Archive
     let result: Results
+    @ViewBuilder
+    private func group(_ kind: Hit.Match, _ title: String) -> some View {
+        let group = archive.hits.filter { $0.match == kind }
+        if !group.isEmpty {
+            Text("\(title) · \(group.count)").font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            if kind == .semantic {
+                Text("Ähnliche Inhalte können andere Wörter verwenden.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            ForEach(group) { hit in
+                let item = hit.passage
+                Button { archive.select(item) } label: {
+                    HitView(item: item, query: archive.trimmed,
+                            selected: archive.selected?.ref == item.ref ||
+                                (hit.reply != nil && archive.selected?.ref == hit.reply?.ref),
+                            reply: hit.reply != nil)
+                }.buttonStyle(.plain).id(item.ref)
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -84,7 +109,7 @@ struct ResultsView: View {
                     Label("Eingeschränkte Suche", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange).help("Der Dienst konnte nur einen Teil der Suche ausführen.")
                 }
-                Text("\(archive.hits.count) von \(result.hits.count) Treffern")
+                Text(archive.hits.count == 1 ? "1 Ergebnis" : "\(archive.hits.count) Ergebnisse")
                     .foregroundStyle(.secondary).help("Der Filter gilt für die bis zu 20 besten Treffer.")
             }.padding(.horizontal, 28).padding(.bottom, 14)
             Divider()
@@ -97,14 +122,8 @@ struct ResultsView: View {
                     ScrollViewReader { reader in
                         ScrollView {
                             LazyVStack(spacing: 4) {
-                                ForEach(archive.hits) { hit in
-                                    let item = hit.passage
-                                    Button { archive.select(item) } label: {
-                                        HitView(item: item, selected: archive.selected?.ref == item.ref ||
-                                                archive.selected?.ref == hit.reply?.ref,
-                                                reply: hit.reply != nil)
-                                    }.buttonStyle(.plain).id(item.ref)
-                                }
+                                group(.text, "Worttreffer")
+                                group(.semantic, "Semantische Vorschläge")
                             }.padding(9)
                         }
                         .onChange(of: archive.source) {
@@ -120,6 +139,7 @@ struct ResultsView: View {
 
 struct HitView: View {
     let item: Passage
+    let query: String
     let selected, reply: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -129,7 +149,7 @@ struct HitView: View {
                 if reply { Image(systemName: "bubble.left.and.bubble.right").help("Mit zugehöriger Antwort") }
                 Text(item.origin.speaker)
             }.font(.callout).foregroundStyle(.secondary)
-            Text(verbatim: item.content.trimmingCharacters(in: .whitespacesAndNewlines))
+            Text(Highlight(query).preview(item))
                 .lineLimit(3).multilineTextAlignment(.leading).lineSpacing(2)
             Text(item.origin.date).font(.caption).foregroundStyle(.secondary)
         }.padding(12)
@@ -206,7 +226,7 @@ struct OriginalView: View {
                     }
                     Divider()
                     ScrollView {
-                        Text(verbatim: page.content).textSelection(.enabled).font(.system(size: 15))
+                        Text(Highlight(archive.trimmed).styled(page.content)).textSelection(.enabled).font(.system(size: 15))
                             .lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 5)
                     }.id("\(item.ref)-\(page.offset)")
@@ -220,7 +240,7 @@ struct OriginalView: View {
                                 label: { Image(systemName: "chevron.right") }
                                 .disabled(!page.hasMore).help("Nächster Abschnitt")
                             Spacer()
-                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == item.offset)
+                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == Highlight(archive.trimmed).offset(item))
                         }
                     }
                     Divider()

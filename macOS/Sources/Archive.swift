@@ -60,6 +60,7 @@ final class Archive {
     }
     var hits: [Hit] {
         (results?.hits ?? []).filter { source.isEmpty || $0.passage.origin.source == source }
+            .sorted { $0.match == .text && $1.match == .semantic }
     }
     var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -167,7 +168,7 @@ final class Archive {
                 let value = try await endpoint.search(text)
                 guard !Task.isCancelled else { return }
                 results = value
-                select(value.hits.first?.passage)
+                select(hits.first?.passage)
             } catch {
                 guard !Task.isCancelled else { return }
                 searchError = error.localizedDescription
@@ -182,7 +183,7 @@ final class Archive {
         pageError = nil
         loadingPage = passage != nil
         guard let passage else { return }
-        let start = offset ?? passage.offset
+        let start = offset ?? Highlight(trimmed).offset(passage)
         pageOffset = start
         let endpoint = client
         detail = Task {

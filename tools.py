@@ -3817,6 +3817,7 @@ class _LcmRecallStrictSelector:
         self.ledger = _LcmRecallSelectionLedger()
         self.rows: dict[int, dict[str, Any]] = {}
         self.batched_reads = 0
+        self._service_seen: set[bytes] = set()
 
     @property
     def unreferenced_dropped(self) -> int:
@@ -4042,6 +4043,15 @@ class _LcmRecallStrictSelector:
                 self._blocked.add(id(entry))
                 self._forget(hit.get("store_id"))
                 continue
+            if getattr(self._engine, "_service_search", False):
+                from .service_fts import fingerprint, is_notice
+
+                text = self.rows[int(hit["store_id"])]["content"]
+                digest = fingerprint(text)
+                if is_notice(text) or digest in self._service_seen:
+                    self._forget(hit["store_id"])
+                    continue
+                self._service_seen.add(digest)
             # No blind refetch here: verification above just proved this
             # candidate against the row as it stands and left that row held, so
             # hydration reads the same bytes the admission was granted on.
@@ -4159,7 +4169,9 @@ def _lcm_recall_answer_ready_content(
             match_start = int(span["char_start"])
             match_end = int(span["char_end"])
         except (KeyError, TypeError, ValueError):
-            match_start = _content_offset_for_query_match(content, query)
+            match_start = hit.get("_word_start")
+            if match_start is None:
+                match_start = _content_offset_for_query_match(content, query)
             match_end = match_start + min(
                 max(1, len(query)), _LCM_RECALL_SNIPPET_CHARS
             )
@@ -4268,6 +4280,8 @@ def _lcm_recall_fts_arm(
             "snippet": (row.get("snippet") or "")[:_LCM_RECALL_SNIPPET_CHARS],
             "from_current_session": bool(row.get("from_current_session")),
         }
+        if "word_start" in row:
+            hit["_word_start"] = row["word_start"]
         hit["expand_hint"] = _lcm_recall_excerpt_expand_hint(hit)
         hits.append(hit)
     return hits, None
@@ -4492,6 +4506,10 @@ def _lcm_recall_chunk_arm(
     )
     coverage = knn_results.coverage
     ranked_rows = list(knn_results)
+    if getattr(engine, "_service_search", False):
+        from .service_vectors import relevant_passages
+
+        ranked_rows = relevant_passages(ranked_rows, engine._service_query)
     if coverage == "none" or not ranked_rows:
         return [], coverage, knn_results.scanned, knn_results.total
     raw_hits = _run_within_deadline(
@@ -4630,7 +4648,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
     # default 'snippets' response makes no source-span claim and carries no
     # hydration, so strictness there would drop evidence for no reference gain.
     reference_strict = detail == "answer_ready" and bool(
-        getattr(engine._config, "recall_reference_strict", True)
+        getattr(engine, "_service_search", False) or getattr(engine._config, "recall_reference_strict", True)
     )
 
     delta_requested = "seen_refs" in args
@@ -4885,7 +4903,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
             if other is not hit
         ]
         chunk_hit = chunk_by_store.get(hit.get("store_id"))
-        if chunk_hit is None:
+        if chunk_hit is None or "_word_start" in hit:
             continue
         ranks = entry["ranks"]
         chunk_rank = ranks.get(chunk_arm_index) if chunk_arm_index is not None else None
@@ -4930,6 +4948,11 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
         provider, query, ordered, window=rerank_window, deadline=deadline, config=engine._config
     )
 
+    if getattr(engine, "_service_search", False) and fts_arm_index is not None:
+        # Keep RRF/recency within each group. A vector-only result must never
+        # displace a lexical match, even when the caller asks for just one.
+        ordered.sort(key=lambda entry: fts_arm_index not in entry["ranks"])
+
     # -- Response shaping (char-capped). The default snippets path retains the
     # historical order and serialized response exactly. answer_ready applies
     # stable post-rank diversity before bounded exact-ref hydration.
@@ -4947,6 +4970,12 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
         # the refill then had nothing left to resume into. Selecting a wave at a
         # time lets a released slot be reused by the next wave.
         selection_limit = limit
+        # The archive UI asks for individual messages, including consecutive
+        # matches in a single conversation. Keep LCM's diversity cap elsewhere.
+        session_limit = (
+            limit if getattr(engine, "_service_search", False)
+            else _LCM_RECALL_ANSWER_READY_PER_SESSION_LIMIT
+        )
         expanded_limit = (
             _LCM_RECALL_LIMIT_CAP
             if delta_requested
@@ -4956,7 +4985,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
             strict_selector = _LcmRecallStrictSelector(
                 ordered,
                 engine=engine,
-                per_session_limit=_LCM_RECALL_ANSWER_READY_PER_SESSION_LIMIT,
+                per_session_limit=session_limit,
                 expanded_limit=expanded_limit,
             )
             selected_entries = strict_selector.take(selection_limit)
@@ -4965,7 +4994,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
             selected_entries, diversity_dropped = _lcm_recall_diverse_entries(
                 ordered,
                 limit=selection_limit,
-                per_session_limit=_LCM_RECALL_ANSWER_READY_PER_SESSION_LIMIT,
+                per_session_limit=session_limit,
             )
             strict_rows = None
         answer_ready_content = _lcm_recall_answer_ready_content(
@@ -5169,7 +5198,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
         expansion = {
             "expanded_hit_count": sum("content" in hit for hit in hits_out),
             "expanded_hit_limit": _LCM_RECALL_ANSWER_READY_EXPANDED_HIT_LIMIT,
-            "per_session_limit": _LCM_RECALL_ANSWER_READY_PER_SESSION_LIMIT,
+            "per_session_limit": session_limit,
             "diversity_dropped_count": diversity_dropped,
             "per_hit_char_cap": _LCM_RECALL_ANSWER_READY_CONTENT_CHARS,
             "snippet_char_cap": _LCM_RECALL_SNIPPET_CHARS,

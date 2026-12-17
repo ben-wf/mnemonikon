@@ -93,6 +93,7 @@ class _RecallContext:
     _hermes_home: str
     current_session_id: str
     _service_search: bool = False
+    _service_query: str = ""
     # Short-lived standalone profiles must leave no process-global SQLite handles.
     _pool_vector_stores = False
 
@@ -165,7 +166,7 @@ class MemoryCore:
         self._check_open()
         context = _RecallContext(
             self._storage.messages, self._storage.dag, self._config,
-            str(self.profile_dir), current_session_id, _service_search=verbatim_only,
+            str(self.profile_dir), current_session_id, _service_search=verbatim_only, _service_query=query,
         )
         return json.loads(lcm_recall(
             {"query": query, "limit": limit, "detail": "answer_ready",

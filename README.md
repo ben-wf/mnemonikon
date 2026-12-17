@@ -30,6 +30,16 @@ you plan to connect. The [plugin manifest](plugin.yaml) requires Hermes
 `>=0.23.4,<1.1`. Codex history access requires a signed-in Codex CLI with
 the local App Server. Full-text search works without an embedding model.
 
+Shared search returns up to the requested limit, including zero results.
+Full-text matches (`match_type: text`) come first. Put a whole phrase in
+double quotes to request only that phrase. With local E5, other queries
+can also return semantic suggestions (`match_type: semantic`). These use
+similarity thresholds and may miss relevant paraphrases or suggest an
+unrelated passage. Verify important statements with `mnemonikon_fetch`.
+Repeated copies of a message appear once, and known Hermes process notices
+are skipped. This changes search results only. Existing references, message
+contents and stored vectors stay intact.
+
 If you have a checkout, use it and skip the clone. Otherwise, clone the
 repository with an account that has access. If Python 3.14 has a different
 executable name, substitute its absolute path throughout.

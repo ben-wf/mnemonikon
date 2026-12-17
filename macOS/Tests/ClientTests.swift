@@ -12,10 +12,27 @@ struct ClientTests {
         let status = try await client.status()
         precondition(status.messages == 4 && status.fts_rows == 4 && status.profile == "sample")
         let results = try await client.search("Leuchtturm")
+        precondition(results.hits.count == 2 && results.hits.allSatisfy { $0.match == .text })
+        let empty = try await client.search("Qyx92843")
+        precondition(empty.hits.isEmpty)
+        let token = Highlight("Kekse")
+        let sentence = "🍪 Schokokekse, KEKSE und Ke\u{301}kse."
+        let styled = token.styled(sentence)
+        precondition(String(styled.characters) == sentence)
+        precondition(styled.runs.filter { $0.backgroundColor != nil }.count == 2)
+        let sample = #"{"ref":"a","origin":{"source":"hermes","thread_id":"t","role":"user"},"offset":0,"content":"Gebäck","match_type":"semantic"}"#
+        let suggested = try JSONDecoder().decode(Hit.self, from: Data(sample.utf8))
+        precondition(suggested.match == .semantic)
         let question = results.hits.first { $0.passage.origin.role == "user" && $0.passage.origin.source == "hermes" }!
         let answer = try await client.fetch(question.reply!, at: 0)
         precondition(answer.content == "Um acht an der Mole." && answer.origin.role == "assistant")
         let item = results.hits.first { $0.passage.origin.source == "codex" && $0.passage.origin.role == "user" }!.passage
+        let last = try await client.search("Endmarke")
+        let ending = last.hits.first!.passage
+        let mark = Highlight("Endmarke")
+        precondition(String(mark.preview(ending).characters).contains("Endmarke"))
+        let focused = try await client.fetch(ending, at: mark.offset(ending))
+        precondition(focused.content.hasSuffix("Endmarke.") && focused.content.unicodeScalars.count == 129)
         let first = try await client.fetch(item, at: 0)
         precondition(first.hasMore && first.end == 8000 && first.content.count < first.end)
         let second = try await client.fetch(item, at: first.end)

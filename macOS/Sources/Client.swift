@@ -40,10 +40,19 @@ struct Hit: Decodable, Identifiable, Sendable {
     let reply: Passage?
     var id: String { passage.ref }
 
-    enum CodingKeys: String, CodingKey { case reply }
+    enum Match: String, Decodable, Sendable { case text, semantic }
+    let match: Match
+    enum CodingKeys: String, CodingKey { case reply, arms, match_type }
     init(from decoder: Decoder) throws {
         passage = try Passage(from: decoder)
-        reply = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Passage.self, forKey: .reply)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        reply = try fields.decodeIfPresent(Passage.self, forKey: .reply)
+        if let kind = try fields.decodeIfPresent(Match.self, forKey: .match_type) {
+            match = kind
+        } else {
+            // Previous local services supplied retrieval arms only.
+            match = try fields.decode([String].self, forKey: .arms).contains("fts") ? .text : .semantic
+        }
     }
 }
 

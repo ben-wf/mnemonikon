@@ -4,10 +4,31 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
+import math
+import re
 import sqlite3
 
 from .packed_archive import physical_messages
 from .vector_store import KNNResult, _load_numpy
+
+
+def relevant_passages(ranked_rows, query):
+    """Filter raw E5 cosines before rank fusion loses their magnitude."""
+    query = query.strip()
+    words = re.findall(r"[^\W_]+", query)
+    if not words or (query.startswith('"') and query.endswith('"')):
+        return []
+    # Short probes and opaque identifiers often resemble unrelated passages.
+    # Require stronger evidence and a gap above the local nearest-neighbour
+    # tail. A fixed reference rank keeps the cutoff independent of UI limit.
+    if len(words) == 1 and any(c.isdigit() for c in words[0]):
+        return []
+    floor = 0.88 if len(words) == 1 else 0.81
+    if len(ranked_rows) >= 30:
+        # Repeated near-identical passages can occupy the entire shortlist.
+        # Do not let those raise the threshold above even a perfect match.
+        floor = max(floor, min(0.94, ranked_rows[29][1] + 0.012))
+    return [row for row in ranked_rows if math.isfinite(row[1]) and row[1] >= floor]
 
 
 @dataclass(frozen=True)

@@ -17,6 +17,7 @@ The build produces a locally signed app for the Mac's architecture. To keep it, 
 
 - The app discovers profiles in `~/.mnemonikon`. If several exist, choose one in the sidebar. A Hermes-only database without the shared service has no socket to connect to.
 - Press **⌘F** in the app, type a question or keywords and press Return. The two source filters narrow the current set of up to 20 results. They do not issue a separate source-specific search.
+- **Worttreffer** lists full-text matches first. **Semantische Vorschläge** lists related passages that can use different words. Either group can be empty. Enclose a phrase in double quotes for full-text search alone. The app highlights query words in previews and originals. Copying an original preserves the text.
 - Select a result to fetch its protected original. Long messages open at the hit position. Use the arrows to read other sections and **Fundstelle** to return. **Antwort** is available only if the service supplies a separate same-turn reference. The link button copies the Mnemonikon reference.
 - **Archivstatus** reports the provider, pending messages, vector counts and the last deletion sync result for each source. Database size counts the main file and its write-ahead log, excluding separate payloads. Press **⌘R** to refresh. The app checks for socket replacement periodically and normally requests fresh counters every five minutes.
 - **⇧⌘K** clears search text and results. Closing the window also clears the search and keeps the menu bar available. **⌘Q** quits the app.

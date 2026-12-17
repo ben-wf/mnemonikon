@@ -10,6 +10,7 @@ import uuid
 from .core import MemoryCore
 from .ingest_protection import protect_message_for_ingest
 from .retention import schema as retirement_schema
+from .service_fts import is_notice
 from .store import _normalize_observed_at
 from .tokens import _fallback_token_estimate
 
@@ -204,7 +205,7 @@ class ArchiveItems:
         if not match:
             return None
         row = self.core.message(match[0])
-        if not row or row["role"] != "assistant" or not row["content"]:
+        if not row or row["role"] != "assistant" or not row["content"] or is_notice(row["content"]):
             return None
         try:
             answer = self._origin(row)
@@ -235,7 +236,8 @@ class ArchiveItems:
             if origin is None:
                 continue
             hits.append({"ref": self._reference(row), "origin": origin,
-                         "offset": start, "content": excerpt, "arms": hit["arms"]})
+                         "offset": start, "content": excerpt, "arms": hit["arms"],
+                         "match_type": "text" if "fts" in hit["arms"] else "semantic"})
             reply = self._reply(origin)
             if reply:
                 hits[-1]["reply"] = reply

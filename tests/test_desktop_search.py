@@ -7,7 +7,7 @@ import pytest
 from hermes_lcm.archive_items import ArchiveItems, ItemError
 from hermes_lcm.config import LCMConfig
 from hermes_lcm.core import MemoryCore
-from hermes_lcm.embedding_provider import LocalE5Provider
+from hermes_lcm.embedding_provider import LocalQwenProvider
 from hermes_lcm.service_search import DesktopSearch
 from hermes_lcm.service_vectors import PassageCache
 from hermes_lcm.vector_store import EmbeddingIdentity, VectorStore
@@ -73,17 +73,17 @@ def test_same_thread_only_and_groupable_copies(tmp_path):
 @pytest.mark.parametrize("cached", [False, True])
 def test_semantic_scope_before_rank_and_quality(tmp_path, monkeypatch, cached):
     pytest.importorskip("numpy")
-    model = "intfloat/multilingual-e5-small"
-    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-e5",
-                       embedding_model=model, local_e5_home=str(tmp_path / "model-root"))
-    identity = EmbeddingIdentity.canonical("local-e5", model, "", 384, "float32", "little", "chunk")
+    model = "Qwen/Qwen3-Embedding-0.6B"
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-qwen",
+                       embedding_model=model, local_qwen_home=str(tmp_path / "model-root"))
+    identity = EmbeddingIdentity.canonical("local-qwen", model, "", 1024, "float32", "little", "chunk")
     query = "Wann legt das Schiff ab?"
-    monkeypatch.setattr(LocalE5Provider, "_request", lambda *a, **k: [{"mean": [1.] + [0.] * 383}])
+    monkeypatch.setattr(LocalQwenProvider, "_request", lambda *a, **k: [{"mean": [1.] + [0.] * 1023}])
     with MemoryCore(tmp_path, config=config) as memory:
         items = ArchiveItems(memory)
         search = DesktopSearch(items)
         with closing(VectorStore(memory.db_path)) as store:
-            store.register_profile(model, "local-e5", 384, task="chunk")
+            store.register_profile(model, "local-qwen", 1024, task="chunk")
             for n in range(36):
                 text = "Die Fähre startet um acht." if n == 0 else f"Fremde Passage {n}"
                 ref = add(items, n, text, source="hermes" if n < 2 else "codex")
@@ -92,7 +92,7 @@ def test_semantic_scope_before_rank_and_quality(tmp_path, monkeypatch, cached):
                     expected = ref
                 score = [.90, .60][n] if n < 2 else .98
                 store.record_chunk_embedding(
-                    f"{key}:0", model, [score, math.sqrt(1-score**2)] + [0.] * 382,
+                    f"{key}:0", model, [score, math.sqrt(1-score**2)] + [0.] * 1022,
                     store_id=key, chunk_index=0, char_start=0, char_end=len(text),
                     token_estimate=5, identity=identity)
         if cached:
@@ -111,13 +111,13 @@ def test_semantic_scope_before_rank_and_quality(tmp_path, monkeypatch, cached):
         assert not search.search(query="Keks012345", source="hermes")["hits"]
 
 
-def test_local_e5_known_answers(tmp_path, monkeypatch):
+def test_local_qwen_known_answers(tmp_path, monkeypatch):
     """Optional offline evaluation with real vectors for fixed, fictional questions."""
     import os
 
-    home = os.environ.get("MNEMONIKON_TEST_E5_HOME")
+    home = os.environ.get("MNEMONIKON_TEST_QWEN_HOME")
     if not home:
-        pytest.skip("set MNEMONIKON_TEST_E5_HOME to a local E5 installation")
+        pytest.skip("set MNEMONIKON_TEST_QWEN_HOME to a local Qwen installation")
     cases = [
         ("Die Fähre nach Föhr startet um acht Uhr.", "Wann fährt das Schiff zur Insel Föhr ab?"),
         ("Im Garten wachsen gelbe Tomaten.", "Welches Gemüse bauen wir hinter dem Haus an?"),
@@ -128,21 +128,31 @@ def test_local_e5_known_answers(tmp_path, monkeypatch):
         ("Die Fotos vom Urlaub sind auf der externen Festplatte.", "Wo sind meine Reisebilder gespeichert?"),
         ("Morgen spielen wir Schach im Verein.", "Welches Brettspiel ist für morgen geplant?"),
     ]
-    model = "intfloat/multilingual-e5-small"
-    provider = LocalE5Provider(model, 60, home=home)
+    model = "Qwen/Qwen3-Embedding-0.6B"
+    provider = LocalQwenProvider(model, 60, home=home)
     vectors = provider._request([text for text, _ in cases], "document", 60)
-    queries = provider._request([q for _, q in cases], "query", 60)
-    by_query = {q: v for (_, q), v in zip(cases, queries, strict=True)}
-    monkeypatch.setattr(LocalE5Provider, "_request", lambda self, texts, *a, **k: [by_query[texts[0]]])
-    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-e5",
-                       embedding_model=model, local_e5_home=home)
-    identity = EmbeddingIdentity.canonical("local-e5", model, "", 384, "float32", "little", "chunk")
+    negatives = ["Kekse", "Wo steht mein Wohnmobil?", "Welcher Vulkan ist ausgebrochen?"]
+    questions = [q for _, q in cases] + negatives
+    queries = provider._request(questions, "query", 60)
+    by_query = dict(zip(questions, queries, strict=True))
+    # Measure ranking independently of the conservative chat cutoff. A first
+    # place in this tiny corpus can still be an unsafe suggestion in a real one.
+    raw = [[sum(x*y for x, y in zip(q["mean"], v["mean"], strict=True))
+            for v in vectors] for q in queries]
+    raw_ranks = [1 + sum(score > raw[i][i] for score in raw[i]) for i in range(len(cases))]
+    print("Raw Qwen ranks", raw_ranks)
+    assert raw_ranks.count(1) >= 6
+    assert sum(rank <= 5 for rank in raw_ranks) >= 7
+    monkeypatch.setattr(LocalQwenProvider, "_request", lambda self, texts, *a, **k: [by_query[texts[0]]])
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-qwen",
+                       embedding_model=model, local_qwen_home=home)
+    identity = EmbeddingIdentity.canonical("local-qwen", model, "", 1024, "float32", "little", "chunk")
     with MemoryCore(tmp_path, config=config) as memory:
         items = ArchiveItems(memory)
         search = DesktopSearch(items)
         refs = []
         with closing(VectorStore(memory.db_path)) as store:
-            store.register_profile(model, "local-e5", 384, task="chunk")
+            store.register_profile(model, "local-qwen", 1024, task="chunk")
             for n, ((text, _), v) in enumerate(zip(cases, vectors, strict=True)):
                 refs.append(add(items, n, text))
                 key = int(refs[-1].split(":")[2])
@@ -155,6 +165,11 @@ def test_local_e5_known_answers(tmp_path, monkeypatch):
             assert not result["degraded"]
             found = [h["ref"] for h in result["hits"]]
             ranks.append(found.index(ref)+1 if ref in found else None)
-        print("E5 ranks:", ranks)
-        assert ranks.count(1) >= 6
-        assert sum(rank is not None and rank <= 5 for rank in ranks) >= 7
+        print("Visible Qwen ranks", ranks)
+        # Compare actual service behavior with the declared multiword cutoff.
+        # Always report omissions. Never tune the service to pass this sample.
+        assert ranks == [rank if raw[i][i] >= .55 else None for i, rank in enumerate(raw_ranks)]
+        for question in negatives:
+            result = search.search(query=question, mode="semantic")
+            assert not result["degraded"]
+            assert not result["hits"]

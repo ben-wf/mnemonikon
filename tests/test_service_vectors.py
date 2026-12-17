@@ -11,17 +11,17 @@ from hermes_lcm.vector_store import EmbeddingIdentity, VectorStore
 def test_cache_ranking_replacement_append_and_filtering(tmp_path):
     pytest.importorskip("numpy")
     config = LCMConfig()
-    model = "intfloat/multilingual-e5-small"
-    identity = EmbeddingIdentity.canonical("local-e5", model, "", 384, "float32", "little", "chunk")
-    query = [1., 0.] + [0.] * 382
-    other = [0., 1.] + [0.] * 382
+    model = "Qwen/Qwen3-Embedding-0.6B"
+    identity = EmbeddingIdentity.canonical("local-qwen", model, "", 1024, "float32", "little", "chunk")
+    query = [1., 0.] + [0.] * 1022
+    other = [0., 1.] + [0.] * 1022
     with MemoryCore(tmp_path) as memory:
         ids = memory.append(source="codex", thread_id="one",
                             messages=[{"role": "user", "content": "test"}] * 3)
         cache = PassageCache(memory.db_path)
         config._service_passages = cache
         with closing(VectorStore(memory.db_path, config=config)) as store:
-            store.register_profile(model, "local-e5", 384, task="chunk")
+            store.register_profile(model, "local-qwen", 1024, task="chunk")
 
             def put(row, vector):
                 store.record_chunk_embedding(

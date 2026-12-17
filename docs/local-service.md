@@ -115,73 +115,27 @@ matches, semantic suggestions and additional keyword matches in that order.
 The app can expand copies. Shared recall returns one representative per text.
 A literal phrase in quotes bypasses both suggestion methods.
 
-## Local E5
+## Local Qwen3
 
-Full-text search works immediately. Without an embedding provider, recall reports the semantic
-arms as disabled and may mark the result degraded. Pass `--e5-home PATH` to
-`serve` to use an existing local worker at `PATH/tools/lcm-e5/venv/bin/python`
-and model at `PATH/cache/lcm-e5/model`. Use a trusted worker directory.
-The service expects multilingual-e5-small with 384 dimensions. It does not
-download models. It rejects incompatible active profiles.
-
-A service started with E5 loads the offline model once before accepting
-requests. Allow time for this startup. Both query and indexing requests
-use the same subprocess. It releases the model lock while idle and closes
-with the service. Each separately running E5 profile requires memory for
-its own model. Interactive embeddings have a one-second budget so a busy
-worker can fall back to full text within the prompt hook timeout. Inspect
-the hit arms and coverage to distinguish the two paths. The original
-Hermes plugin still uses disposable workers when running independently.
-
-On first enrollment the service starts with the existing rows in its own archive.
-Automatic E5 indexing skips tool calls, tool results, system roles and known
-controller notices. Conversation text and leaf summaries remain eligible.
-The archive keeps all existing tool vectors. Native Hermes can still use
-them. Future diagnostic details confined to tool results can be found with
-literal Hermes full-text searches or through summaries that preserve them.
-For example, use native `lcm_grep` with `role="tool"` and
-`session_scope="all"` for a known diagnostic code. Native mixed Local E5
-recall also prioritizes a literal tool match if otherwise all available
-result slots would go to vector-only hits. A paraphrase may miss a detail
-present only in unembedded output.
-Subsequent runs resume the saved cursor. Ingestion wakes the background indexer.
-Status reports pending message rows, distinct messages with active chunks and
-the number of chunks. A partial batch can have published chunks ahead of its
-cursor. Confirm semantic coverage on the recall response for the query itself.
-
-For a large E5 archive, use a service Python environment with NumPy
-available. With NumPy, the service keeps up to 524,288 active 384-dimensional
-float32 passage vectors in memory (up to 768 MiB of vector data plus IDs,
-temporary buffers and the model). It loads the matrix after indexing catches
-up. A matching profile and data version are required for use. Pure appends
-extend the matrix. Replacements and deletions invalidate it. Filtered and
-explicitly bounded searches retain LCM's ordinary scan path.
-
-With E5 the service budgets 1.1 seconds for hybrid recall, including the query
-embedding. During matrix warmup, without NumPy, or above the size limit,
-results can have bounded semantic coverage while full text is available.
-Use a normal Python invocation without `-S` to make installed NumPy visible.
-
-Service search ranks user and assistant messages. For full text it visits
-matching row IDs newest first, filters by role before loading message bodies
-and reserves time for semantic search. The resident E5 matrix includes
-conversation passages only. Status counts all archived chunks, including
-historical tool outputs. A full semantic scan therefore describes the
-searchable conversation vectors, not every row in the archive.
+Full-text search also works without embeddings. Follow the
+[installation and migration guide](local-qwen.md) for semantic search.
+Each enabled profile has its own resident MLX worker. Automatic indexing
+covers eligible conversation text and leaf summaries. The full-text index
+also covers tool output. Check coverage and hit arms to distinguish them.
 
 ## Recover older conversations
 
-This command applies to E5. The Qwen migration already includes older conversations.
+Qwen migration already includes older conversations. Use this command only to fill pre-enrollment gaps.
 
 A migrated archive can already have an enrollment boundary. Run the
 following from the parent of the `mnemonikon` package, using the service
-interpreter, the corresponding archive profile and its trusted E5 home.
+interpreter, the corresponding archive profile and its trusted Qwen home.
 
 ```sh
-python3 -B -m mnemonikon.conversation_index --directory "$HOME/.mnemonikon/profiles/personal" --e5-home "$HOME/.hermes"
+python3 -B -m mnemonikon.conversation_index --directory "$HOME/.mnemonikon/profiles/personal" --qwen-home "$HOME/.mnemonikon"
 ```
 
-This writes missing Local E5 conversation chunks up to the original
+This writes missing local Qwen conversation chunks up to the original
 enrollment boundary. It checks the active profile and stored source text
 before publishing each batch. Run the same command after interruption.
 The count reports checked messages, including previously completed ones.
@@ -190,7 +144,7 @@ tool vectors alone. The interactive service can return bounded vector
 coverage while its passage cache is changing.
 
 The optional inventory counts shared nonempty conversation messages by
-source. Each message with at least one active E5 chunk counts once toward
+source. Each message with at least one active Qwen chunk counts once toward
 coverage. This is separate from the cursor and does not certify every
 span of a long message. Counts are by archive row before search deduplication.
 Other rows include private, unapproved and empty entries. The external

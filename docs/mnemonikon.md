@@ -24,9 +24,9 @@ with TemporaryDirectory() as profile, MemoryCore(profile) as memory:
 
 By default the archive is `<profile>/lcm.db` and recall uses full-text search.
 An explicit `LCMConfig` can select an existing database and embedding profile.
-Relative database paths resolve under the supplied directory. For local E5,
-`local_e5_home` points to the root containing `tools/lcm-e5/venv` and
-`cache/lcm-e5/model`. It defaults to the supplied profile. Recall can reuse
+Relative database paths resolve under the supplied directory. For local Qwen,
+`local_qwen_home` points to the root containing `tools/qwen/venv` and
+`tools/qwen/model`. It defaults to the supplied profile. Recall can reuse
 existing vectors. The standalone API does not start an indexer.
 
 Only trusted callers should use this API. Every append stores a new batch.
@@ -59,7 +59,7 @@ Hermes retains its context engine and Codex retains its own compaction.
 | `~/.mnemonikon/cache/` | Rebuildable data, including models for fresh installations |
 
 Use owner-only permissions. Keep chat content out of logs. Local storage and
-local E5 inference still allow a host to send retrieved excerpts to its
+local Qwen inference still allow a host to send retrieved excerpts to its
 configured model. Scope retrieval to the profiles and projects the user
 has chosen to share, including when resolving a reference.
 
@@ -82,7 +82,7 @@ initialized profiles at one file.
    copies. Run `consolidation.consolidate(native_home, profile_dir, archive_id)`
    using absolute Path objects. It compares messages, payloads, summaries,
    links, vectors, receipts and retirements. The service keeps its reference
-   namespace and E5 cursors. Hermes supplies current lifecycle state. A
+   namespace and Qwen cursors. Hermes supplies current lifecycle state. A
    transaction records explicit historical membership and retirement guards.
 3. Put the verified ID in `profile_dir/archive-id`. Set
    `HERMES_HOME/mnemonikon-archive.json` to a JSON object with `directory`
@@ -91,7 +91,7 @@ initialized profiles at one file.
    and payload overrides unset. Update external monitors to read the binding.
    Move the previous native archive and payload directory aside with the
    writers stopped. Use a single canonical SQLite path for WAL and locks.
-4. Restart the service with the existing E5 and deletion settings, then
+4. Restart the service with the existing Qwen and deletion settings, then
    the watcher and Hermes. Verify the archive ID, unified status, both
    deletion workers, FTS counts, indexing backlog, original references
    and active database handles before retiring the old copies. Roll back
@@ -99,7 +99,7 @@ initialized profiles at one file.
 
 Hermes writes native rows and DAG nodes directly even during a service
 outage. Its standard LCM readers exclude Codex. The authorized shared tools
-use the service. Only the service follows the E5 cursor. A verified Hermes
+use the service. Only the service follows the Qwen cursor. A verified Hermes
 delivery attaches a receipt to the original row. An indexed row can be
 admitted later. With `--ledger-history`, the shared reader also sees the
 explicit historical membership recorded at migration. New rows without

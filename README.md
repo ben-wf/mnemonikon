@@ -32,7 +32,7 @@ the local App Server. Full-text search works without an embedding model.
 
 Shared search returns up to the requested limit, including zero results.
 Full-text matches (`match_type: text`) come first. Put a whole phrase in
-double quotes to request only that phrase. With local Qwen3 or E5, other queries
+double quotes to request only that phrase. With local Qwen3, other queries
 can also return semantic suggestions (`match_type: semantic`). These use
 similarity thresholds and may miss relevant paraphrases or suggest an
 unrelated passage. With Qwen3, German keyword matches can follow those
@@ -107,7 +107,7 @@ Replacing the plugin and moving the data are separate decisions.
 2. Keep a private backup of the configuration, database and matching
    `lcm-large-outputs/`. Use SQLite's backup API or an offline backup that includes
    any `-wal` and `-shm` companions. Rehearse on an isolated copy first.
-   Keep the E5 worker, model and existing index if you use them.
+   Keep the original index until the [Qwen migration](docs/local-qwen.md) is verified.
 3. Run `hermes plugins disable hermes-lcm-ledger`. Follow the
    [Hermes installation commands](#install-in-hermes). In the active
    `config.yaml`, merge settings from `plugins.entries.hermes-lcm-ledger`
@@ -171,13 +171,10 @@ Add the following flags to `serve` and keep them when generating the LaunchAgent
 | Option | Effect |
 | --- | --- |
 | `--qwen-home "$HOME/.mnemonikon"` | [Install Qwen3 Embedding 0.6B or migrate a shared E5 profile](docs/local-qwen.md). Requires Apple Silicon and a separate local MLX worker. Choose one embedding provider. |
-| `--e5-home "$HOME/.hermes"` | Reuse an [existing local E5 worker and model](docs/embeddings-setup.md#option-4--local-e5). The service alone follows the unified index. Keep the same model and weights. |
 | `--sync-hermes-deletions "$HOME/.hermes"` | Apply confirmed, permanent Hermes retirements, including earlier ones. Use only with the corresponding Hermes archive. |
 | `--sync-codex-deletions "$HOME/.codex"` | Track local Codex deletions. Enable before backfill to observe imported threads. |
 
-On Apple Silicon, [install the optional MLX backend](docs/embeddings-setup.md#apple-silicon)
-to accelerate local E5. Service status reports `e5_backend` as `mlx`, `cpu` or
-`offline`. The index stays compatible with the same E5 checkpoint.
+Service status reports `embedding_backend` as `mlx` or `offline` when Qwen is enabled.
 
 **Deletion is opt-in.** Archiving a Codex chat keeps it searchable.
 Deletion requires repeated evidence from both local stores and rollout
@@ -344,8 +341,7 @@ Automatic local indexing covers conversations and leaf summaries.
 Tool calls, tool results and known process notices stay out of new
 message embeddings. A Qwen migration rebuilds eligible conversation
 passages and leaf summaries, leaving the old E5 vectors inactive.
-For a migrated E5 archive, [recover older conversation vectors](docs/local-service.md#recover-older-conversations)
-and check coverage by source in the macOS app.
+Check coverage by source in the macOS app.
 
 ## Hermes retrieval reference
 

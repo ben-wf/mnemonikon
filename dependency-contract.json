@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "1.0.15",
+  "contract_version": "1.0.16",
   "boundary": "host-owned",
   "imported_api_validation": "observed-coverage-only",
   "description": "Hermes-LCM is a source-installed Hermes Agent plugin. Hermes Agent owns the Python environment and dependency resolution; the plugin declares the host and optional feature imports it consumes without creating a second package installer or lock.",
@@ -101,7 +101,7 @@
     "mlx": {
       "distribution": "mlx",
       "availability": "optional",
-      "scope": "Local E5 and Qwen subprocesses on Apple Silicon",
+      "scope": "Local Qwen subprocesses on Apple Silicon",
       "version_policy": "Tested with mlx and mlx-metal 0.32.5 in the separate offline worker environment",
       "imported_api": [
         "mlx.core.metal.is_available",
@@ -194,27 +194,6 @@
         "fastapi.APIRouter",
         "fastapi.Request",
         "fastapi.Response"
-      ]
-    },
-    "torch": {
-      "distribution": "torch",
-      "availability": "optional",
-      "scope": "Local E5 worker only",
-      "version_policy": "Tested with 2.14.1 in the separate offline worker environment",
-      "imported_api": [
-        "torch.set_num_threads",
-        "torch.inference_mode",
-        "torch.nn.functional.normalize"
-      ]
-    },
-    "transformers": {
-      "distribution": "transformers",
-      "availability": "optional",
-      "scope": "Local E5 worker only",
-      "version_policy": "Tested with 4.57.6 in the separate offline worker environment",
-      "imported_api": [
-        "transformers.AutoTokenizer.from_pretrained",
-        "transformers.AutoModel.from_pretrained"
       ]
     },
     "hermes_constants": {

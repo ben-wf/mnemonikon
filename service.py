@@ -8,6 +8,7 @@ from contextlib import ExitStack, closing, contextmanager
 import errno
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -24,6 +25,13 @@ from .config import LCMConfig
 from .core import MemoryCore
 from .local_client import (
     MAX_BYTES, VERSION, LocalClient, ServiceError, encode, private_directory, socket_path,
+)
+
+
+RESEARCH_MODEL = "Qwen/Qwen3-Embedding-0.6B@97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3:research-v1"
+RESEARCH_INSTRUCTION = (
+    "Instruct: Given a research question, retrieve relevant passages from the "
+    "source documents that answer it.\nQuery:"
 )
 
 
@@ -66,13 +74,11 @@ def _listener(home, profile):
         os.close(fd)
 
 
-def _settings(e5_home=None, qwen_home=None):
+def _settings(qwen_home=None):
     config = LCMConfig(sensitive_patterns_enabled=True)
     if qwen_home:
         from .embedding_provider import LocalQwenProvider
 
-        if e5_home:
-            raise ServiceError("choose_one_embedding_provider")
         config.local_qwen_home = str(Path(qwen_home).expanduser().absolute())
         config.embeddings_enabled = config.embedding_auto_index = True
         config.embedding_provider = LocalQwenProvider.provider_id
@@ -80,16 +86,6 @@ def _settings(e5_home=None, qwen_home=None):
         provider = LocalQwenProvider(config.embedding_model, 1, home=config.local_qwen_home)
         if not os.access(provider.python, os.X_OK) or not provider.model_dir.is_dir():
             raise ServiceError("missing_local_qwen")
-    if e5_home:
-        from .embedding_provider import LocalE5Provider
-
-        config.local_e5_home = str(Path(e5_home).expanduser().absolute())
-        config.embeddings_enabled = config.embedding_auto_index = True
-        config.embedding_provider = "local-e5"
-        config.embedding_model = "intfloat/multilingual-e5-small"
-        provider = LocalE5Provider(config.embedding_model, 1, home=config.local_e5_home)
-        if not os.access(provider.python, os.X_OK) or not provider.model_dir.is_dir():
-            raise ServiceError("missing_local_e5")
     return config
 
 
@@ -151,11 +147,9 @@ class ProfileService:
         result = {"profile": self.profile, "archive_id": self.items.archive_id,
                   "messages": messages, "fts_rows": indexed, "supports_statistics": True,
                   "embeddings": self.config.embedding_provider or "disabled"}
-        runtime = getattr(self.config, "_local_e5_runtime", None)
+        runtime = getattr(self.config, "_local_embedding_runtime", None)
         if runtime is not None:
             result["embedding_backend"] = runtime.backend
-            if self.config.embedding_provider == "local-e5":
-                result["e5_backend"] = runtime.backend
         if self.items.unified:
             result["unified"] = True
         if self.retention:
@@ -226,6 +220,27 @@ class ProfileService:
                 except Exception:
                     print("Passage cache update deferred", file=sys.stderr)
 
+    def research_embeddings(self, *, kind, texts):
+        """One bounded batch on the resident worker. No archive reads or writes."""
+        runtime = getattr(self.config, "_local_embedding_runtime", None)
+        if self.config.embedding_provider != "local-qwen" or runtime is None:
+            raise ItemError("model_unavailable")
+        if (kind not in ("query", "passage") or not isinstance(texts, list)
+                or not 1 <= len(texts) <= (1 if kind == "query" else 4)
+                or any(not isinstance(t, str) or not t.strip() or "\x00" in t for t in texts)
+                or sum(map(len, texts)) > (1000 if kind == "query" else 8192)):
+            raise ItemError("invalid_request")
+        # Use the document path for both roles to avoid the chat query prefix.
+        if kind == "query":
+            texts = [RESEARCH_INSTRUCTION + texts[0]]
+        result = runtime.request({"kind": "document", "texts": texts}, 30)
+        vectors = [row["mean"] for row in result]
+        if (len(vectors) != len(texts) or any(
+                len(v) != 1024 or not math.isclose(sum(x*x for x in v), 1.0, abs_tol=.001)
+                for v in vectors)):
+            raise ItemError("invalid_embedding")
+        return {"model": RESEARCH_MODEL, "vectors": vectors}
+
     def dispatch(self, data):
         request = json.loads(data.decode("utf-8"))
         if not isinstance(request, dict) or set(request) != {"version", "method", "params"}:
@@ -235,6 +250,7 @@ class ProfileService:
         recall = (self.desktop.recall if self.config.embedding_provider == "local-qwen"
                   else self.items.recall)
         handler = {"status": self.status, "ingest": self.items.ingest, "statistics": self.inventory.poll,
+                   "research_embeddings": self.research_embeddings,
                    "browse": self.desktop.search, "neighbors": self.desktop.neighbors,
                    "recall": recall, "fetch": self.items.fetch}.get(request["method"])
         if handler is None or not isinstance(request["params"], dict):
@@ -283,7 +299,7 @@ class ProfileService:
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
 
-    async def maintain_e5(self, runtime, shutdown, *, interval=10):
+    async def maintain_worker(self, runtime, shutdown, *, interval=10):
         """Recover even with an empty indexing queue and no incoming queries."""
         from .embedding_provider import EmbeddingProviderError
 
@@ -310,8 +326,8 @@ class ProfileService:
         server = await asyncio.start_unix_server(self.accept, sock=sock, limit=MAX_BYTES)
         sync = asyncio.create_task(self.sync_deletions()) if self.retention else None
         worker = asyncio.create_task(self.index()) if self.config.embedding_auto_index else None
-        runtime = getattr(self.config, "_local_e5_runtime", None)
-        recovery = asyncio.create_task(self.maintain_e5(runtime, shutdown)) if runtime else None
+        runtime = getattr(self.config, "_local_embedding_runtime", None)
+        recovery = asyncio.create_task(self.maintain_worker(runtime, shutdown)) if runtime else None
         try:
             await shutdown.wait()
         finally:
@@ -330,30 +346,30 @@ class ProfileService:
                 await recovery
 
 
-async def serve(home, profile, e5_home=None, *, qwen_home=None, ledger_history=False, retention=None):
+async def serve(home, profile, *, qwen_home=None, ledger_history=False, retention=None):
     loop = asyncio.get_running_loop()
     shutdown = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, shutdown.set)
     try:
-        config = _settings(e5_home, qwen_home)
+        config = _settings(qwen_home)
         with _listener(home, profile) as (directory, sock):
             from .unified import check_profile
             check_profile(directory)
             with MemoryCore(directory, config=config) as core, ExitStack() as cleanup:
-                if e5_home or qwen_home:
-                    from .e5_runtime import E5Runtime
+                if qwen_home:
+                    from .local_embedding_runtime import LocalEmbeddingRuntime
                     from .embedding_provider import EmbeddingProviderError
 
-                    runtime = cleanup.enter_context(closing(E5Runtime(config)))
+                    runtime = cleanup.enter_context(closing(LocalEmbeddingRuntime(config)))
                     try:
                         await asyncio.to_thread(runtime.request, None, 60)
                     except EmbeddingProviderError:
-                        raise ServiceError("local_qwen_start_failed" if qwen_home else "local_e5_start_failed") from None
+                        raise ServiceError("local_qwen_start_failed") from None
                     # MemoryCore owns a profile-specific copy of the settings.
-                    core._config._local_e5_runtime = config._local_e5_runtime = runtime
+                    core._config._local_embedding_runtime = config._local_embedding_runtime = runtime
                     # The larger MLX worker can page back in after a cache refresh.
-                    core._config.embedding_query_timeout_s = 3.0 if qwen_home else 1.0
+                    core._config.embedding_query_timeout_s = 3.0
                 service = ProfileService(core, profile, config, ledger_history=ledger_history)
                 service.retention = retention or {}
                 await service.run(sock, shutdown)
@@ -362,7 +378,7 @@ async def serve(home, profile, e5_home=None, *, qwen_home=None, ledger_history=F
             loop.remove_signal_handler(sig)
 
 
-def launch_agent(home, profile, e5_home=None, *, qwen_home=None, ledger_history=False, retention=None):
+def launch_agent(home, profile, *, qwen_home=None, ledger_history=False, retention=None):
     """Render a user LaunchAgent for this checkout, without installing it."""
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
@@ -373,11 +389,7 @@ def launch_agent(home, profile, e5_home=None, *, qwen_home=None, ledger_history=
         args += [f"--sync-{source}-deletions", str(path)]
     if ledger_history:
         args.append("--ledger-history")
-    if e5_home:
-        args += ["--e5-home", str(Path(e5_home).expanduser().absolute())]
     if qwen_home:
-        if e5_home:
-            raise ServiceError("choose_one_embedding_provider")
         args += ["--qwen-home", str(Path(qwen_home).expanduser().absolute())]
     return plistlib.dumps({
         "Label": f"local.mnemonikon.{profile}", "ProgramArguments": args,
@@ -395,7 +407,6 @@ def main():
                         help="identify native rows in a migrated Ledger archive as Hermes history")
     models = parser.add_mutually_exclusive_group()
     models.add_argument("--qwen-home", help="use an existing local Qwen3 embedding installation")
-    models.add_argument("--e5-home", help="opt into an existing local E5 worker and model")
     for source in ("hermes", "codex"):
         parser.add_argument(f"--sync-{source}-deletions", type=Path, metavar="HOST_HOME")
     args = parser.parse_args()
@@ -407,10 +418,10 @@ def main():
         if args.command == "status":
             print(json.dumps(LocalClient(home, args.profile).request("status")))
         elif args.command == "launch-agent":
-            sys.stdout.buffer.write(launch_agent(home, args.profile, args.e5_home, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
+            sys.stdout.buffer.write(launch_agent(home, args.profile, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
         else:
             os.umask(0o077)
-            asyncio.run(serve(home, args.profile, args.e5_home, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
+            asyncio.run(serve(home, args.profile, qwen_home=args.qwen_home, ledger_history=args.ledger_history, retention=retention))
     except ServiceError as exc:
         parser.exit(1, f"Mnemonikon: {exc}\n")
     except (OSError, ValueError) as exc:

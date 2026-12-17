@@ -8,7 +8,7 @@ from types import ModuleType
 import pytest
 
 from hermes_lcm import embedding_follow
-from hermes_lcm.embedding_provider import LocalE5Provider
+from hermes_lcm.config import hermes_profile_home
 from .test_packaging_install import _load_plugin_entrypoint_module
 
 
@@ -48,8 +48,7 @@ def test_registration_and_background_worker_use_loader_profile(tmp_path, monkeyp
     observed = []
 
     def observe_worker(path, config, stop):
-        provider = LocalE5Provider("intfloat/multilingual-e5-small", 1)
-        observed.append((provider.python, provider.model_dir))
+        observed.append(hermes_profile_home())
         stop.set()
         completed.set()
         return False
@@ -71,4 +70,4 @@ def test_registration_and_background_worker_use_loader_profile(tmp_path, monkeyp
     plugin.register(object())
     assert bound.get() is before
     assert completed.wait(5)
-    assert observed == [(owner / "tools/lcm-e5/venv/bin/python", owner / "cache/lcm-e5/model")]
+    assert observed == [owner]

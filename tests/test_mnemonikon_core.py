@@ -13,7 +13,7 @@ from hermes_lcm import core
 from hermes_lcm.config import LCMConfig
 from hermes_lcm.core import MemoryCore
 from hermes_lcm.dag import SummaryNode
-from hermes_lcm.embedding_provider import LocalE5Provider, PassageVector
+from hermes_lcm.embedding_provider import LocalQwenProvider, PassageVector
 from hermes_lcm.vector_store import EmbeddingIdentity, VectorStore
 
 
@@ -40,11 +40,11 @@ from mnemonikon.core import MemoryCore
 from mnemonikon.config import LCMConfig
 from mnemonikon.embedding_provider import resolve_provider
 
-settings = LCMConfig(embedding_provider="local-e5", embedding_model="intfloat/multilingual-e5-small")
+settings = LCMConfig(embedding_provider="local-qwen", embedding_model="Qwen/Qwen3-Embedding-0.6B")
 with MemoryCore(profile, config=settings) as archive:
     assert archive.db_path == profile / "lcm.db"
     provider = resolve_provider(archive._config)
-    assert provider.model_dir == profile / "cache/lcm-e5/model"
+    assert provider.model_dir == profile / "tools/qwen/model"
     ids = archive.append(source="codex", thread_id="one",
                          messages=[{"role":"user","content":"Aufbruch am Morgenstern"}])
 with MemoryCore(profile) as archive:
@@ -104,11 +104,11 @@ def test_hermes_and_standalone_round_trip_with_restarts(tmp_path):
         second.shutdown()
 
 
-def test_standalone_recalls_existing_e5_chunks_and_summary_sources(tmp_path, monkeypatch):
+def test_standalone_recalls_existing_qwen_chunks_and_summary_sources(tmp_path, monkeypatch):
     # Stored vectors are synthetic. Only the query should need embedding on reopen.
-    model = "intfloat/multilingual-e5-small"
-    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-e5",
-                       embedding_model=model, local_e5_home=str(tmp_path / "model-root"))
+    model = "Qwen/Qwen3-Embedding-0.6B"
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-qwen",
+                       embedding_model=model, local_qwen_home=str(tmp_path / "model-root"))
     content = "Zugfahrt am Dienstag"
     with MemoryCore(tmp_path) as archive:
         row, = archive.append(source="codex", thread_id="t", messages=[
@@ -119,25 +119,25 @@ def test_standalone_recalls_existing_e5_chunks_and_summary_sources(tmp_path, mon
         ))
         with closing(VectorStore(archive.db_path)) as vectors:
             for task in ("summary", "chunk"):
-                vectors.register_profile(model, "local-e5", 2, task=task)
+                vectors.register_profile(model, "local-qwen", 2, task=task)
             vectors.record_embedding(
                 str(node), "summary", model, PassageVector([0, 1], [(0, 9, [1, 0])]),
-                identity=vectors.capture_identity(model, provider="local-e5"),
+                identity=vectors.capture_identity(model, provider="local-qwen"),
             )
             vectors.record_chunk_embedding(
                 f"{row}:0", model, [1, 0], store_id=row, chunk_index=0,
                 char_start=0, char_end=len(content), token_estimate=5,
-                identity=EmbeddingIdentity.canonical("local-e5", model, "", 2, "float32", "little", "chunk"),
+                identity=EmbeddingIdentity.canonical("local-qwen", model, "", 2, "float32", "little", "chunk"),
             )
 
     calls = []
 
     def request(provider, texts, kind, timeout):
-        assert provider.model_dir == tmp_path / "model-root/cache/lcm-e5/model"
+        assert provider.model_dir == tmp_path / "model-root/tools/qwen/model"
         calls.append((kind, texts))
         return [{"mean": [1, 0]}]
 
-    monkeypatch.setattr(LocalE5Provider, "_request", request)
+    monkeypatch.setattr(LocalQwenProvider, "_request", request)
     with MemoryCore(tmp_path, config=config) as archive:
         result = archive.recall("Bahnreise")
         assert calls == [("query", ["Bahnreise"])]

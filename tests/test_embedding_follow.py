@@ -14,12 +14,12 @@ from hermes_lcm.vector_store import VectorStore
 def test_new_text_is_resumable_and_local(tmp_path, monkeypatch):
     path = tmp_path / "ledger.db"
     config = LCMConfig(embeddings_enabled=True, embedding_auto_index=True,
-                       embedding_provider="local-e5", embedding_model="intfloat/multilingual-e5-small")
+                       embedding_provider="local-qwen", embedding_model="Qwen/Qwen3-Embedding-0.6B")
     stop = threading.Event()
     calls = []
 
     class Provider:
-        provider_id = "local-e5"
+        provider_id = "local-qwen"
         model_id = config.embedding_model
 
         def embed_follow_batches(self, texts):
@@ -35,7 +35,7 @@ def test_new_text_is_resumable_and_local(tmp_path, monkeypatch):
     with closing(MessageStore(path)) as messages, closing(SummaryDAG(path)) as dag:
         with closing(VectorStore(path)) as vectors:
             for task in ("summary", "chunk"):
-                vectors.register_profile(config.embedding_model, "local-e5", 2, task=task)
+                vectors.register_profile(config.embedding_model, "local-qwen", 2, task=task)
         messages.append("old", {"role": "user", "content": "historical"})
         dag.add_node(SummaryNode(session_id="old", summary="old summary"))
         follow.enroll(path)
@@ -52,7 +52,7 @@ def test_new_text_is_resumable_and_local(tmp_path, monkeypatch):
         assert len(calls) == 5
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT COUNT(*) FROM lcm_chunk_meta").fetchone()[0] == 3
-            assert db.execute("SELECT COUNT(*) FROM lcm_e5_passages").fetchone()[0] == 1
+            assert db.execute("SELECT COUNT(*) FROM lcm_embedding_vectors").fetchone()[0] == 1
         config.embedding_provider = "voyage"
         messages.append("new", {"role": "user", "content": "local only"})
         follow.follow_once(path, config, stop)
@@ -60,9 +60,9 @@ def test_new_text_is_resumable_and_local(tmp_path, monkeypatch):
 
 
 def test_local_follow_reuses_load_and_resumes_partial_responses(monkeypatch):
-    from hermes_lcm.embedding_provider import LocalE5Provider
+    from hermes_lcm.embedding_provider import LocalQwenProvider
 
-    p = LocalE5Provider("intfloat/multilingual-e5-small", 120)
+    p = LocalQwenProvider("Qwen/Qwen3-Embedding-0.6B", 120)
     requests = []
 
     def request(texts, kind, timeout, *, slice_seconds):
@@ -83,30 +83,13 @@ def test_local_follow_reuses_load_and_resumes_partial_responses(monkeypatch):
 
 def test_local_follow_rejects_invalid_worker_progress(monkeypatch):
     import pytest
-    from hermes_lcm.embedding_provider import LocalE5Provider, EmbeddingProviderError
+    from hermes_lcm.embedding_provider import LocalQwenProvider, EmbeddingProviderError
 
-    p = LocalE5Provider("intfloat/multilingual-e5-small", 120)
+    p = LocalQwenProvider("Qwen/Qwen3-Embedding-0.6B", 120)
     for response in [[], [{}, {}], None]:
         monkeypatch.setattr(p, "_request", lambda *a, **k: response)
         with pytest.raises(EmbeddingProviderError):
             list(p.embed_follow_batches(["one"]))
-
-
-def test_worker_yields_between_texts_and_always_completes_first(monkeypatch):
-    from hermes_lcm import local_e5_worker as worker
-
-    clock = [4.]
-    monkeypatch.setattr(worker.time, "monotonic", lambda: clock[0])
-    job = dict(texts=["a", "b", "c"], slice_seconds=3., soft_timeout=90.)
-    stream = worker._texts_for_request(job, requested_at=0.)
-    assert next(stream) == "a"
-    clock[0] += 2
-    assert next(stream) == "b"
-    clock[0] += 2
-    assert list(stream) == []
-    clock[0] = 100
-    assert list(worker._texts_for_request(job, 0.)) == ["a"]
-    assert list(worker._texts_for_request({"texts": job["texts"]}, 0.)) == job["texts"]
 
 
 def test_recover_preserves_cursor_and_excludes_tool_data(tmp_path):
@@ -117,8 +100,8 @@ def test_recover_preserves_cursor_and_excludes_tool_data(tmp_path):
     calls = []
 
     class Provider:
-        provider_id = "local-e5"
-        model_id = "intfloat/multilingual-e5-small"
+        provider_id = "local-qwen"
+        model_id = "Qwen/Qwen3-Embedding-0.6B"
 
         def embed_follow_batches(self, texts):
             for i, text in enumerate(texts):
@@ -127,7 +110,7 @@ def test_recover_preserves_cursor_and_excludes_tool_data(tmp_path):
 
     stop = threading.Event()
     with closing(MessageStore(path)) as messages, closing(SummaryDAG(path)), closing(VectorStore(path)) as store:
-        store.register_profile(Provider.model_id, "local-e5", 2, task="chunk")
+        store.register_profile(Provider.model_id, "local-qwen", 2, task="chunk")
         for role, content in [("tool", "result"), ("assistant", "a call"), ("user", "question"),
                               ("user", "[IMPORTANT: Background process 1 completed]"),
                               ("system", "session"), ("assistant", "answer")]:
@@ -161,18 +144,18 @@ def test_recover_preserves_cursor_and_excludes_tool_data(tmp_path):
             "SELECT 1 FROM lcm_chunk_meta WHERE store_id=?", (item,)).fetchone()
 
 
-def test_local_e5_preserves_literal_tool_evidence_against_double_votes(tmp_path, monkeypatch):
+def test_local_qwen_preserves_literal_tool_evidence_against_double_votes(tmp_path, monkeypatch):
     from hermes_lcm.core import MemoryCore
-    from hermes_lcm.embedding_provider import LocalE5Provider
+    from hermes_lcm.embedding_provider import LocalQwenProvider
 
-    model = "intfloat/multilingual-e5-small"
-    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-e5",
-                       embedding_model=model, local_e5_home=str(tmp_path / "model"))
-    monkeypatch.setattr(LocalE5Provider, "_request", lambda *a, **kw: [{"mean": [1, 0]}])
+    model = "Qwen/Qwen3-Embedding-0.6B"
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-qwen",
+                       embedding_model=model, local_qwen_home=str(tmp_path / "model"))
+    monkeypatch.setattr(LocalQwenProvider, "_request", lambda *a, **kw: [{"mean": [1, 0]}])
     with MemoryCore(tmp_path, config=config) as core, closing(VectorStore(core.db_path)) as store:
         store.ensure_chunk_schema()
         for task in ("summary", "chunk"):
-            store.register_profile(model, "local-e5", 2, task=task)
+            store.register_profile(model, "local-qwen", 2, task=task)
         tool, = core.append(source="hermes", thread_id="one",
                             messages=[dict(role="tool", content="ENOSPC: no space left")])
         other, = core.append(source="hermes", thread_id="two",

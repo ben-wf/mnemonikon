@@ -159,8 +159,8 @@ def test_inventory_counts_shared_messages_and_retains_historical_tool_vectors(pr
     calls = []
 
     class Provider:
-        provider_id = "local-e5"
-        model_id = "intfloat/multilingual-e5-small"
+        provider_id = "local-qwen"
+        model_id = "Qwen/Qwen3-Embedding-0.6B"
 
         def embed_follow_batches(self, texts):
             for i, text in enumerate(texts):
@@ -175,7 +175,7 @@ def test_inventory_counts_shared_messages_and_retains_historical_tool_vectors(pr
             items.store.append("one", msg, source="cli")
         tool = items.store.append("one", dict(role="tool", content="diagnostic " * 100), source="cli")
         store.ensure_chunk_schema()
-        store.register_profile(Provider.model_id, "local-e5", 2, task="chunk")
+        store.register_profile(Provider.model_id, "local-qwen", 2, task="chunk")
         identity = store._identity_from_profile(store._current_chunk_profile())
         store.record_chunk_embedding(f"{tool}:0", Provider.model_id, [1, 0], store_id=tool,
                                      chunk_index=0, char_start=0, char_end=10, token_estimate=5,

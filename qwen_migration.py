@@ -14,7 +14,7 @@ import sqlite3
 import sys
 
 from .chunking import full_message_chunks
-from .embedding_follow import CONVERSATION_SQL, conversation_text
+from .embedding_follow import CONVERSATION_SQL, CURSOR, conversation_text, migrate_frontiers
 from .embedding_provider import LocalQwenProvider as Qwen
 from .packed_archive import physical_messages
 from .vector_store import EmbeddingIdentity, VectorStore
@@ -198,6 +198,7 @@ def publish(db, stage):
         for (vec,) in db.execute("SELECT vec FROM prepared.work"):
             _validate(vec)
         now = VectorStore._now()
+        migrate_frontiers(db)
         for task, cursor in (("chunk", hi), ("summary", leaf_hi)):
             active = db.execute(
                 "SELECT provider FROM lcm_embedding_profile WHERE task=? AND active=1",
@@ -216,7 +217,7 @@ def publish(db, stage):
             )
             db.execute(
                 "INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
-                ("lcm_local_e5_cursor_" + key, str(cursor)),
+                (CURSOR + key, str(cursor)),
             )
         key = identity("chunk")
         db.execute(
@@ -271,7 +272,7 @@ def offline(directory):
 
 
 def main():
-    from .e5_runtime import E5Runtime
+    from .local_embedding_runtime import LocalEmbeddingRuntime
     from .service import _settings
     from .local_client import private_directory
     from .unified import check_profile
@@ -298,7 +299,7 @@ def main():
                 pending = plan(db, dest)
             print(f"{pending} distinct texts pending", flush=True)
             if pending:
-                with closing(E5Runtime(config)) as runtime:
+                with closing(LocalEmbeddingRuntime(config)) as runtime:
                     provider = Qwen(
                         config.embedding_model, 120, home=config.local_qwen_home
                     )

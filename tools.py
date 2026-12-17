@@ -4952,7 +4952,7 @@ def _lcm_recall(args: Dict[str, Any], readers: ExitStack, **kwargs) -> str:
         # Keep RRF/recency within each group. A vector-only result must never
         # displace a lexical match, even when the caller asks for just one.
         ordered.sort(key=lambda entry: fts_arm_index not in entry["ranks"])
-    elif (fts_arm_index is not None and getattr(engine._config, "embedding_provider", "") in {"local-e5", "local-qwen"}
+    elif (fts_arm_index is not None and getattr(engine._config, "embedding_provider", "") == "local-qwen"
           and not any(fts_arm_index in entry["ranks"] for entry in ordered[:limit])):
         # New tool outputs have no automatic chunk vote. In native mixed
         # recall, keep one literal diagnostic ahead of vector-only results.

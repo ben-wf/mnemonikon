@@ -114,7 +114,7 @@ class MemoryCore:
         self.db_path = self.profile_dir / path
         self._config = replace(
             settings, database_path=str(self.db_path),
-            local_e5_home=settings.local_e5_home or str(self.profile_dir),
+            local_qwen_home=settings.local_qwen_home or str(self.profile_dir),
         )
         # FTS5's integrity command takes the SQLite writer lock. A detached
         # scan can otherwise race subsequent schema and service startup writes.

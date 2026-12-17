@@ -10,14 +10,28 @@ import sqlite3
 import threading
 
 from .chunking import full_message_chunks
-from .embedding_provider import LocalE5Provider, resolve_provider
+from .embedding_provider import LocalQwenProvider, resolve_provider
 from .service_fts import is_notice
 from .vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
 _INTERVAL = 60
 _SOURCE_BATCH = 16
-_ENROLLMENT = "lcm_local_e5_since_"
+_ENROLLMENT = "lcm_local_embedding_since_"
+CURSOR = "lcm_local_embedding_cursor_"
+
+
+def migrate_frontiers(db):
+    """Keep the original source frontiers when upgrading a local index."""
+    for old, new in (("lcm_local_e5_since_", _ENROLLMENT), ("lcm_local_e5_cursor_", CURSOR)):
+        for key, value in db.execute("SELECT key,value FROM metadata WHERE key GLOB ?", (old+"*",)).fetchall():
+            target = new + key[len(old):]
+            existing = db.execute("SELECT value FROM metadata WHERE key=?", (target,)).fetchone()
+            if existing is None:
+                db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (target, value))
+            elif existing[0] != value:
+                raise ValueError("Conflicting local indexing positions")
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
 
 
 def enroll(path, *, include_history=False):
@@ -26,6 +40,7 @@ def enroll(path, *, include_history=False):
         if db.execute("SELECT 1 FROM metadata WHERE key=?", (_ENROLLMENT + "chunk",)).fetchone():
             return
         db.execute("BEGIN IMMEDIATE")
+        migrate_frontiers(db)
         for task, query in (
             ("chunk", "SELECT COALESCE(MAX(store_id),0) FROM messages"),
             ("summary", "SELECT COALESCE(MAX(node_id),0) FROM summary_nodes"),
@@ -45,7 +60,7 @@ def follow_cursor(db, task, identity_hash):
     return int(db.execute(
         "SELECT COALESCE((SELECT value FROM metadata WHERE key=?),"
         "(SELECT value FROM metadata WHERE key=?))",
-        ("lcm_local_e5_cursor_" + identity_hash, _ENROLLMENT + task),
+        (CURSOR + identity_hash, _ENROLLMENT + task),
     ).fetchone()[0])
 
 
@@ -65,7 +80,7 @@ def _follow_batch(store, provider, task, stop):
     ):
         raise ValueError(f"Run /lcm embed warmup for the configured {task} profile")
     identity = store._identity_from_profile(profile)
-    key = "lcm_local_e5_cursor_" + identity.identity_hash
+    key = CURSOR + identity.identity_hash
     cursor = follow_cursor(db, task, identity.identity_hash)
     visible = (" AND suppressed_at IS NULL" if task == "summary"
                and "suppressed_at" in store._table_columns("summary_nodes") else "")
@@ -144,7 +159,7 @@ def _publish(store, provider, stop, sources, task, identity, visible=""):
 
 def follow_once(path, config, stop):
     if not (config.embeddings_enabled and config.embedding_auto_index
-            and config.embedding_provider in {LocalE5Provider.provider_id, "local-qwen"}):
+            and config.embedding_provider == LocalQwenProvider.provider_id):
         return False
     # Multiple Hermes processes can serve the same archive.
     with Path(str(path) + ".embedding-follow.lock").open("a+b") as lock:

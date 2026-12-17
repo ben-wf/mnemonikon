@@ -12,7 +12,7 @@ from .packed_archive import physical_messages
 from .vector_store import KNNResult, _load_numpy
 
 
-def score_floor(query, provider="local-e5"):
+def score_floor(query, provider="local-qwen"):
     """Minimum cosine for a meaningful semantic search, independent of rank."""
     query = query.strip()
     words = re.findall(r"[^\W_]+", query)
@@ -35,7 +35,7 @@ def reference_gap(provider):
     return 0.02 if provider == "local-qwen" else REFERENCE_GAP
 
 
-def passage_cutoff(ranked_rows, floor, provider="local-e5"):
+def passage_cutoff(ranked_rows, floor, provider="local-qwen"):
     if provider == "local-qwen" and ranked_rows:
         # A strong leading passage should not bring a long unrelated tail.
         floor = max(floor, ranked_rows[0][1] - 0.12)
@@ -46,7 +46,7 @@ def passage_cutoff(ranked_rows, floor, provider="local-e5"):
     return floor
 
 
-def relevant_passages(ranked_rows, query, provider="local-e5"):
+def relevant_passages(ranked_rows, query, provider="local-qwen"):
     """Filter raw cosines before rank fusion loses their magnitude."""
     floor = score_floor(query, provider)
     if floor is None:
@@ -84,7 +84,7 @@ class PassageCache:
             row = db.execute("""
                 SELECT identity_hash,data_version,dim FROM lcm_embedding_profile
                  WHERE task='chunk' AND active=1 AND archived_at IS NULL
-                   AND ((provider='local-e5' AND dim=384) OR (provider='local-qwen' AND dim=1024))
+                   AND provider='local-qwen' AND dim=1024
                    AND dtype='float32' AND byteorder='little'
                  ORDER BY registered_at DESC,identity_hash DESC LIMIT 1
             """).fetchone()

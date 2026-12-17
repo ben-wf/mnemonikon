@@ -1819,27 +1819,3 @@ def test_summary_knn_survives_chunk_profile_registration(tmp_path):
     finally:
         store.close()
         dag.close()
-
-
-def test_local_e5_ranks_passages_and_purges_them_with_parent(stores):
-    from hermes_lcm.embedding_provider import PassageVector
-
-    dag, store = stores
-    first = _add_summary(dag, session_id="a")
-    second = _add_summary(dag, session_id="b")
-    store.register_profile("e5", "local-e5", 2)
-    _record_embedding(store, first, "summary", "e5", PassageVector(
-        [0, 1], [(0, 10, [0, 1]), (8, 24, [1, 0])],
-    ))
-    _record_embedding(store, second, "summary", "e5", PassageVector(
-        [0.8, 0.6], [(0, 10, [0.8, 0.6])],
-    ))
-    results = store.knn([1, 0], model="e5", provider="local-e5")
-    assert results[0] == (str(first), 1.0, "summary")
-    assert results.passage_spans[str(first)] == (8, 24)
-    scoped = store.knn([1, 0], model="e5", provider="local-e5", conversation_ids=["b"])
-    assert [row[0] for row in scoped] == [str(second)]
-    store.purge_embeddings_for_nodes([first])
-    assert not store._conn.execute(
-        "SELECT 1 FROM lcm_e5_passages WHERE embedded_id=?", (str(first),)
-    ).fetchone()

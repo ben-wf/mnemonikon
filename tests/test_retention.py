@@ -31,11 +31,11 @@ def test_atomic_deletion_with_vectors_rollover_and_replay(tmp_path):
         leaf = graph.add_node(SummaryNode(session_id="moved", summary="Sandbank", source_ids=[key]))
         graph.add_node(SummaryNode(session_id="other", summary="Sandbank", source_ids=[leaf], source_type="nodes"))
         graph.add_node(SummaryNode(session_id="other", summary="Nachricht"))
-        model = "intfloat/multilingual-e5-small"
-        identity = EmbeddingIdentity.canonical("local-e5", model, "", 384, "float32", "little", "chunk")
+        model = "Qwen/Qwen3-Embedding-0.6B"
+        identity = EmbeddingIdentity.canonical("local-qwen", model, "", 1024, "float32", "little", "chunk")
         with closing(VectorStore(memory.db_path, config=LCMConfig())) as store:
-            store.register_profile(model, "local-e5", 384, task="chunk")
-            store.record_chunk_embedding(f"{key}:0", model, [1.] + [0.] * 383, store_id=key, chunk_index=0,
+            store.register_profile(model, "local-qwen", 1024, task="chunk")
+            store.record_chunk_embedding(f"{key}:0", model, [1.] + [0.] * 1023, store_id=key, chunk_index=0,
                                          char_start=0, char_end=8, token_estimate=1, identity=identity)
         with pytest.raises(RuntimeError):
             with archive.store.write_transaction() as db:

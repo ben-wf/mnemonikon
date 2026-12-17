@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import platform
 import queue
 import subprocess
 import threading
@@ -24,7 +23,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
 
-from .config import LCMConfig, hermes_profile_home
+from .config import LCMConfig
 from .tokens import count_tokens
 
 logger = logging.getLogger(__name__)
@@ -1524,55 +1523,8 @@ class PassageVector(list):
         self.spans = spans
 
 
-class LocalE5Provider:
-    provider_id = "local-e5"
-    dim = 384
-
-    def __init__(self, model, timeout, *, home=None):
-        if model != "intfloat/multilingual-e5-small":
-            raise ProviderUnavailable("local-e5 requires intfloat/multilingual-e5-small")
-        self.model_id = model
-        self.timeout = timeout
-        home = Path(home).expanduser() if home else hermes_profile_home()
-        self.runtime = None
-        self.python = home / "tools/lcm-e5/venv/bin/python"
-        self.model_dir = home / "cache/lcm-e5/model"
-        self.mlx_dir = home / "tools/lcm-e5/mlx"
-        self.use_mlx = (platform.system() == "Darwin" and platform.machine() == "arm64"
-                        and self.mlx_dir.is_dir())
-
-    def worker_command(self, *, stream=False, mlx=False):
-        worker = Path(__file__).with_name("local_e5_worker.py")
-        command = [str(self.python), "-I", "-B", str(worker), str(self.model_dir)]
-        if stream:
-            command.append("--stream")
-        if mlx:
-            command.extend(["--mlx-dir", str(self.mlx_dir)])
-        return command
-
-    def _request(self, texts, kind, timeout, *, slice_seconds=None):
-        job = {"texts": texts, "kind": kind}
-        if slice_seconds is not None:
-            job.update(slice_seconds=slice_seconds, soft_timeout=timeout * 0.75)
-        if self.runtime is not None:
-            return self.runtime.request(job, timeout)
-        deadline = time.monotonic() + timeout
-        payload = json.dumps(job)
-        while True:
-            try:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise EmbeddingProviderError("Local E5 deadline exceeded")
-                completed = subprocess.run(
-                    self.worker_command(mlx=self.use_mlx), input=payload, text=True,
-                    capture_output=True, timeout=remaining, check=True,
-                )
-                return json.loads(completed.stdout)
-            except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                if not self.use_mlx:
-                    raise EmbeddingProviderError("Local E5 worker failed") from exc
-                self.use_mlx = False
-                logger.warning("Local E5 MLX worker failed, switching to CPU")
+class _LocalEmbeddingProvider:
+    """Common batching for offline workers using the local pipe protocol."""
 
     def embed_query_interactive(self, text, *, timeout):
         return self._request([text], "query", min(timeout, self.timeout))[0]["mean"]
@@ -1604,7 +1556,7 @@ class LocalE5Provider:
             rows = self._request(texts[start:end], "document", self.timeout,
                                  slice_seconds=min(3.0, self.timeout / 4))
             if not isinstance(rows, list) or not 1 <= len(rows) <= end - start:
-                raise EmbeddingProviderError("Invalid local E5 indexing response")
+                raise EmbeddingProviderError("Invalid local embedding indexing response")
             stop = start + len(rows)
             yield EmbeddedDocumentBatch(tuple(range(start, stop)), tuple(
                 PassageVector(row["mean"], row["spans"]) for row in rows
@@ -1622,8 +1574,8 @@ def _load_fastembed():
     return TextEmbedding
 
 
-class LocalQwenProvider(LocalE5Provider):
-    """Pinned MLX embedding worker. Uses the same local pipe protocol as E5."""
+class LocalQwenProvider(_LocalEmbeddingProvider):
+    """Pinned MLX embedding worker."""
 
     provider_id = "local-qwen"
     model_name = "Qwen/Qwen3-Embedding-0.6B"
@@ -1874,11 +1826,7 @@ def resolve_provider(
         )
     if provider == "local-qwen":
         local = LocalQwenProvider(model, timeout, home=getattr(config, "local_qwen_home", ""))
-        local.runtime = getattr(config, "_local_e5_runtime", None)
-        return local
-    if provider == "local-e5":
-        local = LocalE5Provider(model, timeout, home=getattr(config, "local_e5_home", ""))
-        local.runtime = getattr(config, "_local_e5_runtime", None)
+        local.runtime = getattr(config, "_local_embedding_runtime", None)
         return local
     if provider == "ollama":
         return OllamaProvider(
@@ -1892,7 +1840,7 @@ def resolve_provider(
             model, timeout=timeout, spend_guard=spend_guard
         )
     raise ProviderUnavailable(
-        f"Unsupported embedding provider {provider!r}; use voyage, ollama, local-e5, local-qwen, or fastembed"
+        f"Unsupported embedding provider {provider!r}; use voyage, ollama, local-qwen, or fastembed"
     )
 
 

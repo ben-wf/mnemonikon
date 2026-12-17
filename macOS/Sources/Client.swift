@@ -7,12 +7,10 @@ struct Status: Decodable, Sendable {
     let messages, fts_rows: Int
     let embeddings: String
     let unified, supports_statistics: Bool?
-    let e5_backend: String?
     let embedding_backend: String?
-    var backend: String? { embedding_backend ?? e5_backend }
+    var backend: String? { embedding_backend }
     var modelName: String {
         switch embeddings {
-        case "local-e5": return "Multilingual E5 Small"
         case "local-qwen": return "Qwen3 Embedding 0.6B"
         case "disabled": return "Deaktiviert"
         default: return embeddings

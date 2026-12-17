@@ -99,6 +99,18 @@ embedding_model: Qwen/Qwen3-Embedding-0.6B
 
 ## What changes in search
 
+The local socket method `research_embeddings` lets a document index reuse the
+resident Qwen worker. A request takes `kind` and `texts`. Use `query` for one
+question of up to 1,000 characters, or `passage` for up to four texts totalling
+8,192 characters. The result contains `model` and normalized `vectors` in
+input order. The model identifier includes the revision and the document
+retrieval instruction version. Reject mismatches before scoring. The method
+never records text or vectors in conversation history. The caller owns source
+permissions, passage storage, provenance and deletion. It is local to the
+private service socket and is not exposed as an MCP tool.
+
+### Conversation search
+
 Conversation passages and unsuppressed leaf summaries get separate active
 identities. Long inputs use overlapping token windows and a normalized mean.
 Tool calls, tool results and known process notices are omitted from automatic

@@ -10,7 +10,6 @@ Semantic and hybrid retrieval are opt-in. Choose a provider for the index and qu
 | fastembed | $0 | no | `pip install fastembed` (ONNX, no torch) | local default — no accounts, no daemon |
 | Ollama | $0 | no | Ollama app/daemon | you already run Ollama |
 | [Local Qwen3](local-qwen.md) | $0 | no | Offline MLX worker, model and tokenizer | shared search with German keyword suggestions on Apple Silicon |
-| Local E5 | $0 | no | Python environment and local E5 model files | multilingual search on CPU or Apple Silicon |
 
 For a shared E5 service, follow the [Qwen migration procedure](local-qwen.md) before changing providers.
 
@@ -101,77 +100,10 @@ optional `LCM_EMBEDDING_BACKFILL_BUDGET_S` still caps the whole apply run
 between batches (`0`, the default, means no whole-run cap); the lease and
 post-call ownership CAS remain authoritative independently of both timeouts.
 
-## Option 4 — Local E5
+## Option 4 — Local Qwen3
 
-Choose `local-e5` if you want to run `intfloat/multilingual-e5-small` on your own machine. The shared service keeps one worker resident. Standalone calls load the model for each request and exit afterwards. Automatic indexing shares one model load across up to 16 texts per request. It checks a short time budget between texts and finishes each text it starts. Interactive searches can acquire the same machine-wide lock between requests. The CPU backend uses two threads. Summary search ranks passages of up to 512 model tokens and returns the matching character range in the original summary.
-
-Mnemonikon looks for the worker interpreter at `tools/lcm-e5/venv/bin/python` and the model directory at `cache/lcm-e5/model`, both relative to the Hermes profile. If you already have a compatible environment and model, create symbolic links at those Mnemonikon paths pointing to your existing directories. This also applies when upgrading an existing Local E5 installation. Keeping the same provider, model and weights preserves compatibility with existing index entries.
-
-For example, to prepare a fresh installation on macOS or Linux:
-
-```sh
-profile_dir="${HERMES_HOME:-$HOME/.hermes}"
-worker_dir="$profile_dir/tools/lcm-e5/venv"
-model_dir="$profile_dir/cache/lcm-e5/model"
-python3 -m venv "$worker_dir"
-"$worker_dir/bin/python" -m pip install torch numpy 'transformers>=4.57,<5' safetensors huggingface_hub
-"$worker_dir/bin/python" - "$model_dir" <<'PYTHON'
-import sys
-from huggingface_hub import snapshot_download
-
-snapshot_download(
-    "intfloat/multilingual-e5-small",
-    revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
-    local_dir=sys.argv[1],
-    allow_patterns=["*.json", "model.safetensors", "sentencepiece.bpe.model"],
-)
-PYTHON
-```
-
-The example downloads the weights once. Indexing and querying then run offline. Enable embeddings, select provider `local-e5` and use model ID `intfloat/multilingual-e5-small`. For a cold start, try `LCM_EMBEDDING_QUERY_TIMEOUT_S=25` and adjust it to your machine. Run `/lcm embed warmup` to verify the setup. To try it on a small sample, run `/lcm embed backfill --corpus summary --limit 10 --apply`.
-
-### Apple Silicon
-
-For native arm64 macOS, install the optional GPU packages once in a **new**
-directory next to the worker environment. Use the same profile directory as
-`--e5-home`. Keep the CPU packages installed for recovery. The following
-example uses the versions tested with a Python 3.13 worker and Transformers
-4.57.6. A symlinked worker environment can remain shared with other tools.
-
-```sh
-profile_dir="${HERMES_HOME:-$HOME/.hermes}"
-e5="$profile_dir/tools/lcm-e5"
-uv pip install --python "$e5/venv/bin/python" --target "$e5/mlx" mlx==0.32.5 mlx-metal==0.32.5
-```
-
-Restart the Mnemonikon service and check `e5_backend` in
-[`service status`](../README.md#optional-service-settings). Expect `mlx` after
-the worker completes a local test inference. On Linux, Intel Macs and
-installations without the optional directory the worker uses `cpu`.
-To force CPU on a Mac, move the `mlx` directory aside and restart the service.
-
-MLX uses FP16 internally, limits its free buffer cache to 32 MiB and pools
-in FP32. Both paths use the same local weights, tokenizer, passage boundaries,
-384 dimensions and stored float32 format. No model conversion or index
-rebuild is required when switching backends. Close rankings may change
-slightly. Keep the provider, model ID and actual weights unchanged.
-
-The service checks worker readiness every ten seconds, even with no new
-messages. A single query timeout discards the old stream and allows a
-fresh MLX start. Two MLX request timeouts within five minutes, a failed
-warmup or a worker crash switch the service to a separate CPU process until
-the next service restart. Failed recovery attempts back off up to five minutes.
-A short search can time out during recovery. The indexer resumes unfinished
-work on a later pass. Standalone providers also retry on CPU for the
-remaining lifetime of the provider. No packages are installed at runtime.
-
-To compare MLX and CPU with synthetic inputs on an equipped Mac, run the
-opt-in test from the checkout using the project's Python 3.14 test
-environment. It starts isolated worker processes and needs no archive.
-
-```sh
-MNEMONIKON_TEST_E5_HOME="$profile_dir" python3.14 -m pytest -q tests/test_e5_runtime.py
-```
+Use the [Apple Silicon installation guide](local-qwen.md). It covers
+standalone worker setup and migrating existing shared profiles.
 
 ## What you get
 
@@ -274,8 +206,8 @@ waived for them. Dry runs (no `--apply`) never send anything and never require t
 
 ## Keep new archive text searchable automatically
 
-For Local E5, run `/lcm embed warmup`, turn on **Automatically index new archive text** in Mnemonikon settings (or set `LCM_EMBEDDING_AUTO_INDEX=true`), and restart Hermes. Embeddings must also be enabled. Mnemonikon records the archive position on first activation. It checks for new rows roughly once a minute while Hermes is running and catches up from its saved position after a restart.
+For Local Qwen3, run `/lcm embed warmup`, turn on **Automatically index new archive text** in Mnemonikon settings (or set `LCM_EMBEDDING_AUTO_INDEX=true`), and restart Hermes. Embeddings must also be enabled. Mnemonikon records the archive position on first activation. It checks for new rows roughly once a minute while Hermes is running and catches up from its saved position after a restart.
 
-Automatic Local E5 indexing includes user messages, assistant replies (including short replies) and new leaf summaries. It skips rows with tool calls, tool results, system roles and recognized background notices. Raw storage, FTS, compaction, existing vectors and explicit manual chunk policies are unchanged. Long messages are windowed. Empty bodies have no text to embed. Attachments and external files are included only to the extent their text is stored in the message body. The text is processed by the local worker. Each archive has its own progress markers. A failed batch is retried and completed entries are reused. For conversation text predating automatic enrollment, see [Recover older conversations](local-service.md#recover-older-conversations). A manual full-corpus backfill can still include tools.
+Automatic Local Qwen3 indexing includes user messages, assistant replies (including short replies) and new leaf summaries. It skips rows with tool calls, tool results, system roles and recognized background notices. Raw storage, FTS, compaction, existing vectors and explicit manual chunk policies are unchanged. Long messages are windowed. Empty bodies have no text to embed. Attachments and external files are included only to the extent their text is stored in the message body. The text is processed by the local worker. Each archive has its own progress markers. A failed batch is retried and completed entries are reused. For conversation text predating automatic enrollment, see [Recover older conversations](local-service.md#recover-older-conversations). A manual full-corpus backfill can still include tools.
 
 Use `lcm_recall` with `include="verbatim"` to find message passages across chats, or its default mixed search to include summaries. Exact-text search is available as soon as the message has been stored.

@@ -260,3 +260,72 @@ def test_windowed_worker_keeps_overlap_and_last_token():
             assert parts[i - 1][1] - start == 24
         assert len(tokens) <= 1024
         assert tokens == list(map(ord, text[start:end])) + [151643]
+
+
+def test_neutral_cursor_upgrade_does_not_skip_or_reindex(tmp_path):
+    from hermes_lcm.embedding_follow import enroll
+
+    p = tmp_path / "cursors.db"
+    with closing(sqlite3.connect(p)) as db:
+        with db:
+            db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")
+            db.executemany("INSERT INTO metadata VALUES (?,?)", [
+                ("lcm_local_e5_since_summary", "42"),
+                ("lcm_local_e5_since_chunk", "124"),
+                ("lcm_local_e5_cursor_test", "399"),
+                ("unrelated", "stay"),
+            ])
+        for _ in range(2):
+            enroll(p, include_history=True)
+            assert follow_cursor(db, "summary", "new") == 42
+            assert follow_cursor(db, "chunk", "test") == 399
+            assert follow_cursor(db, "chunk", "new") == 124
+            assert not db.execute("SELECT key FROM metadata WHERE key GLOB '*e5*'").fetchall()
+            assert db.execute("SELECT value FROM metadata WHERE key='unrelated'").fetchone()[0] == "stay"
+
+
+def test_research_embeddings_do_not_touch_conversation_storage():
+    from types import SimpleNamespace
+    from hermes_lcm.service import ProfileService, RESEARCH_INSTRUCTION, RESEARCH_MODEL
+
+    calls = []
+
+    def request(job, timeout):
+        calls.append(job)
+        return [{"mean": [1.0] + [0.0] * 1023} for _ in job["texts"]]
+
+    service = object.__new__(ProfileService)
+    service.config = config()
+    with pytest.raises(ItemError, match="model_unavailable"):
+        service.research_embeddings(kind="query", texts=["Why?"])
+    service.config._local_embedding_runtime = SimpleNamespace(request=request)
+    result = service.research_embeddings(kind="query", texts=["Why?"])
+    assert result["model"] == RESEARCH_MODEL
+    assert calls[-1] == {"kind": "document", "texts": [RESEARCH_INSTRUCTION + "Why?"]}
+    result = service.research_embeddings(kind="passage", texts=["a", "b"])
+    assert len(result["vectors"]) == 2 and calls[-1]["texts"] == ["a", "b"]
+    for kind, texts in (("x", ["a"]), ("query", ["a", "b"]), ("query", ["z"*1001]),
+                        ("passage", ["a"]*5), ("passage", ["  "]), ("passage", ["a"*8193])):
+        with pytest.raises(ItemError, match="invalid_request"):
+            service.research_embeddings(kind=kind, texts=texts)
+    service.config.embedding_provider = "local-e5"
+    with pytest.raises(ItemError, match="model_unavailable"):
+        service.research_embeddings(kind="query", texts=["a"])
+    assert len(calls) == 2
+
+
+def test_conflicting_frontiers_roll_back(tmp_path):
+    from hermes_lcm.embedding_follow import enroll
+
+    p = tmp_path / "conflict.db"
+    with closing(sqlite3.connect(p)) as db:
+        with db:
+            db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")
+            db.executemany("INSERT INTO metadata VALUES (?,?)", [
+                ("lcm_local_e5_since_chunk", "1"),
+                ("lcm_local_e5_cursor_test", "100"),
+                ("lcm_local_embedding_cursor_test", "101"),
+            ])
+        with pytest.raises(ValueError, match="Conflicting"):
+            enroll(p, include_history=True)
+        assert db.execute("SELECT count(*) FROM metadata WHERE key GLOB 'lcm_local_e5_*'").fetchone()[0] == 2

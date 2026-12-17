@@ -16,7 +16,7 @@ today's sharing policy. Tool output and summaries remain available to native LCM
   [README](../README.md#before-you-start). The examples use macOS, the default
   Hermes home and the standard database and payload paths. Resolve any custom
   paths, profile selection, externalization settings and environment overrides
-  first. Keep the existing E5 worker and model if you use them.
+  first. Preserve the old index until the migration is verified.
 - **Already using Mnemonikon with Codex?** Stop here if the target has ever
   accepted messages. A fresh archive ID would invalidate existing references.
   If the service already reports `"unified": true`, it is already bound.
@@ -154,7 +154,7 @@ leave explicit database and external payload path overrides unset.
 
 While writers are stopped, move the old `lcm.db`, its `-wal` and `-shm`
 companions if present, and `lcm-large-outputs/` together to a private rollback
-directory outside the active profile. Keep `state.db` and E5 in place.
+directory outside the active profile. Keep `state.db` in place.
 Install the binding only after checking the printed results. The exclusive
 create below refuses to overwrite an existing binding.
 
@@ -188,10 +188,10 @@ database. SQLite needs one canonical path for its WAL and locks.
 ## 4. Verify before accepting new work
 
 1. [Start the service](../README.md#start-the-local-service) with
-   `--ledger-history` to expose the approved seed. Include `--e5-home` on
-   every launch if you use E5. Leave automatic deletion off during rehearsal.
+   `--ledger-history` to expose the approved seed. For a legacy E5 profile,
+   [migrate to Qwen](local-qwen.md) before enabling semantic search. Leave automatic deletion off during rehearsal.
 2. Check that `status` returns the printed archive ID, `"unified": true` and
-   matching `messages` and `fts_rows`. The E5 cursor may need time to catch up.
+   matching `messages` and `fts_rows`. The embedding cursor may need time to catch up.
 3. If you have not configured the Codex tools yet, follow
    [the MCP step](../README.md#1-enable-the-two-memory-tools) for the read
    test. Fetch a known historical message if available. Keep automatic

@@ -71,7 +71,7 @@ class DesktopSearch:
         floor = score_floor(query, provider)
         if floor is None:
             return [], False
-        if not config.embeddings_enabled or provider not in {"local-e5", "local-qwen"}:
+        if not config.embeddings_enabled or provider != "local-qwen":
             return [], True
         profile = db.execute("""SELECT * FROM lcm_embedding_profile
             WHERE task='chunk' AND active=1 AND archived_at IS NULL
@@ -121,29 +121,24 @@ class DesktopSearch:
             for hit in batch:
                 if hit[0] not in spans:
                     continue
-                if provider == "local-qwen":
-                    row = spans[hit[0]][0]
-                    if row not in fingerprints:
-                        text = db.execute("SELECT content FROM messages WHERE store_id=?", (row,)).fetchone()[0]
-                        fingerprints[row] = fingerprint(text) if text and not is_notice(text) else None
-                    mark = fingerprints[row]
-                    if not mark:
-                        continue
-                    if mark not in seen:
-                        seen.add(mark)
-                        distinct.append(hit)
-                else:
+                row = spans[hit[0]][0]
+                if row not in fingerprints:
+                    text = db.execute("SELECT content FROM messages WHERE store_id=?", (row,)).fetchone()[0]
+                    fingerprints[row] = fingerprint(text) if text and not is_notice(text) else None
+                mark = fingerprints[row]
+                if not mark:
+                    continue
+                if mark not in seen:
+                    seen.add(mark)
                     distinct.append(hit)
                 scoped.append(hit)
             if len(distinct) >= 30:
                 minimum = passage_cutoff(distinct, floor, provider)
         # Count identical messages once for the cutoff but keep every source reference.
-        if provider == "local-qwen":
-            accepted = relevant_passages(distinct, query, provider)
-            allowed = {fingerprints[spans[key][0]] for key, *_ in accepted}
-            return [spans[key] for key, *_ in scoped
-                    if fingerprints[spans[key][0]] in allowed], False
-        return [spans[key] for key, *_ in relevant_passages(scoped, query)], False
+        accepted = relevant_passages(distinct, query, provider)
+        allowed = {fingerprints[spans[key][0]] for key, *_ in accepted}
+        return [spans[key] for key, *_ in scoped
+                if fingerprints[spans[key][0]] in allowed], False
 
     def _rank(self, query, mode, source, role, project, since, until):
         if mode not in ("auto", "text", "semantic"):

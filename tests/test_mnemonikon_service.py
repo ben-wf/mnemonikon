@@ -16,7 +16,7 @@ import pytest
 
 from hermes_lcm.archive_items import ArchiveItems, ItemError
 from hermes_lcm.core import MemoryCore
-from hermes_lcm.embedding_provider import LocalE5Provider
+from hermes_lcm.embedding_provider import LocalQwenProvider
 from hermes_lcm.local_client import LocalClient, ServiceError
 from hermes_lcm.service import ProfileService, _settings
 
@@ -172,22 +172,22 @@ def test_atomic_receipt_rollback_and_stale_reference(tmp_path):
             items.ingest(**ITEM)
 
 
-def test_opt_in_e5_includes_earlier_service_messages(tmp_path, monkeypatch):
+def test_opt_in_qwen_includes_earlier_service_messages(tmp_path, monkeypatch):
     with MemoryCore(tmp_path) as archive:
         ArchiveItems(archive).ingest(**ITEM)
-    worker = tmp_path / "tools/lcm-e5/venv/bin/python"
+    worker = tmp_path / "tools/qwen/venv/bin/python"
     worker.parent.mkdir(parents=True)
     worker.symlink_to(sys.executable)
-    (tmp_path / "cache/lcm-e5/model").mkdir(parents=True)
+    (tmp_path / "tools/qwen/model").mkdir(parents=True)
     config = _settings(tmp_path)
     calls = []
 
     def synthetic(self, texts, kind, timeout, **kwargs):
         calls.append(kind)
-        vector = [1.] + [0.] * 383
+        vector = [1.] + [0.] * 1023
         return [{"mean": vector, "spans": [(0, len(text), vector)]} for text in texts]
 
-    monkeypatch.setattr(LocalE5Provider, "_request", synthetic)
+    monkeypatch.setattr(LocalQwenProvider, "_request", synthetic)
     with MemoryCore(tmp_path, config=config) as archive:
         service = ProfileService(archive, "default", config)
         assert service.status()["pending_messages"] == 1

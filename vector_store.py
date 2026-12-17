@@ -1102,22 +1102,6 @@ class VectorStore:
                 int(summary["source_token_count"] or 0),
             ),
         )
-        if identity.provider == "local-e5":
-            self._conn.execute("""CREATE TABLE IF NOT EXISTS lcm_e5_passages (
-                identity_hash TEXT NOT NULL, embedded_id TEXT NOT NULL, start INTEGER NOT NULL,
-                end INTEGER NOT NULL, vec BLOB NOT NULL, PRIMARY KEY(identity_hash,embedded_id,start)
-            ) WITHOUT ROWID""")
-            self._conn.execute("""CREATE TRIGGER IF NOT EXISTS lcm_e5_purge
-                AFTER DELETE ON lcm_embedding_vectors BEGIN
-                DELETE FROM lcm_e5_passages WHERE identity_hash=OLD.identity_hash
-                AND embedded_id=OLD.embedded_id; END""")
-            spans = getattr(vec, "spans", None)
-            if not spans:
-                raise ValueError("Local E5 document returned no passages")
-            self._conn.executemany("INSERT INTO lcm_e5_passages VALUES (?,?,?,?,?)", (
-                (identity_hash, embedded_id, start, end, self._encode_stored_vector(part, profile)[1])
-                for start, end, part in spans
-            ))
         self._bump_data_version(identity_hash)
 
     def _bump_data_version(self, identity_hash: str) -> None:
@@ -2171,8 +2155,7 @@ class VectorStore:
         # hard bound also routes to the exact path, which is the only one that
         # can enforce and disclose it.
         if (
-            profile["provider"] != "local-e5"
-            and numpy is not None
+            numpy is not None
             and source is None
             and not self._scan_bounds_requested(scan_max_rows, scan_budget_s)
             and self._binary_fully_synced(identity, chunk=False)
@@ -2269,10 +2252,6 @@ class VectorStore:
             else "full"
         )
 
-        if profile["provider"] == "local-e5":
-            return self._rank_e5_passages(scan_ids, identity, query, dim, dtype, k,
-                                          candidate_coverage, scan_deadline, numpy)
-
         if numpy is not None:
             query_array = numpy.asarray(query, dtype=numpy.float32)
 
@@ -2323,39 +2302,6 @@ class VectorStore:
             if not stopped_early:
                 total = self._count_embedded_vectors(identity, chunk=False)
         return KNNResult(candidates, coverage=coverage, scanned=scanned, total=total)
-
-    def _rank_e5_passages(self, ids, identity, query, dim, dtype, k, coverage, deadline, numpy):
-        # ids have already passed the same suppression, session and source filters as KNN.
-        best = []
-        scanned = 0
-        query_array = numpy.asarray(query, dtype="float32") if numpy is not None else None
-        for node_id in ids:
-            if deadline is not None and _monotonic() >= deadline:
-                coverage = "bounded"
-                break
-            match = None
-            for start, end, blob in self._conn.execute(
-                "SELECT start,end,vec FROM lcm_e5_passages WHERE identity_hash=? AND embedded_id=? ORDER BY start",
-                (identity, node_id),
-            ):
-                if numpy is not None and dtype == "float32":
-                    score = float(numpy.frombuffer(blob, dtype="<f4") @ query_array)
-                else:
-                    vector = self._decode_stored_vec(blob, dim, dtype)
-                    if vector is None:
-                        continue
-                    score = sum(a * b for a, b in zip(vector, query))
-                if match is None or score > match[0]:
-                    match = (score, start, end)
-            if match is not None:
-                best.append((node_id, *match))
-            scanned += 1
-        best.sort(key=lambda hit: -hit[1])
-        selected = best[:k]
-        result = KNNResult([(node_id, score, "summary") for node_id, score, _, _ in selected],
-                           coverage=coverage, scanned=scanned)
-        result.passage_spans = {str(node_id): (start, end) for node_id, _, start, end in selected}
-        return result
 
     def _scan_limits(
         self, *, full_scan: bool, scan_max_rows: int

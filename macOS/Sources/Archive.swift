@@ -116,7 +116,10 @@ final class Archive {
     private(set) var size: Int64?
     private(set) var connectionError: String?
     private(set) var refreshing = false
-    var query = ""
+    private(set) var query = ""
+    // The draft can change while the last search and its original are still visible.
+    private(set) var resultQuery = ""
+    var canClearSearch: Bool { !query.isEmpty || results != nil }
     var source = ""
     private(set) var results: Results?
     private(set) var searchError: String?
@@ -176,7 +179,9 @@ final class Archive {
         set {
             guard newValue != query else { return }
             query = newValue
-            if searching || searchError != nil || results != nil { resetResults() }
+            lookup?.cancel()
+            searching = false
+            searchError = nil
         }
     }
     var selectedReference: String {
@@ -258,9 +263,10 @@ final class Archive {
         query = ""
         resetResults()
     }
-    func resetResults() {
+    private func resetResults() {
         lookup?.cancel()
         results = nil
+        resultQuery = ""
         source = ""
         searchError = nil
         searching = false
@@ -268,17 +274,19 @@ final class Archive {
     }
     func submit() {
         guard online, !trimmed.isEmpty, !searching else { return }
-        resetResults()
+        searchError = nil
         searching = true
         let endpoint = client, text = trimmed
         lookup = Task {
             do {
                 let value = try await endpoint.search(text)
                 guard !Task.isCancelled else { return }
+                resultQuery = text
                 results = value
                 select(hits.first?.passage)
             } catch {
                 guard !Task.isCancelled else { return }
+                resetResults()
                 searchError = error.localizedDescription
             }
             searching = false
@@ -291,7 +299,7 @@ final class Archive {
         pageError = nil
         loadingPage = passage != nil
         guard let passage else { return }
-        let start = offset ?? Highlight(trimmed).offset(passage)
+        let start = offset ?? Highlight(resultQuery).offset(passage)
         pageOffset = start
         let endpoint = client
         detail = Task {

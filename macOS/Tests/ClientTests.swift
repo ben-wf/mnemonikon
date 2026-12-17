@@ -97,8 +97,39 @@ struct ClientTests {
         archive.selectedReference = question.reply!.ref
         while archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.page?.content == answer.content)
+        // Replacing the draft (even via Select All + Delete) keeps the last
+        // result, selected original, source filter and highlighting together.
+        archive.searchText = ""
+        precondition(archive.canClearSearch && archive.resultQuery == "Leuchtturm")
+        precondition(archive.page?.content == answer.content)
         archive.source = "codex"
         precondition(archive.hits.count == 1)
+        archive.select(archive.hits.first?.passage)
+        while archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
+        archive.searchText = "Qyx92843"
+        archive.submit()
+        precondition(archive.searching && archive.hits.count == 1 && archive.source == "codex")
+        archive.searchText = "Endmarke"
+        precondition(!archive.searching && archive.resultQuery == "Leuchtturm")
+        archive.submit()
+        while archive.searching || archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.resultQuery == "Endmarke" && archive.page?.content == focused.content)
+        precondition(archive.source == "codex")
+        archive.searchText = "Qyx92843"
+        archive.submit()
+        while archive.searching { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.results?.hits.isEmpty == true && archive.page == nil && archive.selected == nil)
+        archive.searchText = "Leuchtturm"
+        precondition(archive.results != nil && archive.resultQuery == "Qyx92843")
+        archive.submit()
+        while archive.searching || archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.hits.count == 1 && archive.selected?.ref == item.ref)
+        archive.clear()
+        precondition(!archive.canClearSearch && archive.resultQuery.isEmpty && archive.source.isEmpty)
+        archive.searchText = "Leuchtturm"
+        archive.submit()
+        while archive.searching || archive.loadingPage { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.hits.count == 2 && archive.page != nil)
         archive.profileChoice = "absent"
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(!archive.online && archive.results == nil && archive.query.isEmpty && archive.page == nil)

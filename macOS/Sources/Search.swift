@@ -3,19 +3,9 @@ import SwiftUI
 struct SearchView: View {
     @Bindable var archive: Archive
     @FocusState private var focused: Bool
-    var idle: Bool { archive.results == nil && !archive.searching && archive.searchError == nil }
 
     var body: some View {
         VStack(spacing: 0) {
-            if idle {
-                Spacer()
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92)
-                    .shadow(color: Color.iris.opacity(0.13), radius: 16, y: 7)
-                Text("Gedächtnis durchsuchen").font(.system(size: 28, weight: .semibold))
-                    .padding(.top, 14)
-                Text("Finde eine Nachricht mit Stichworten oder einer Frage.")
-                    .foregroundStyle(.secondary).font(.title3).padding(.top, 6)
-            }
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Suchbegriff oder Frage", text: $archive.searchText).textFieldStyle(.plain)
@@ -23,12 +13,21 @@ struct SearchView: View {
                     .onSubmit { search() }
                     .disableAutocorrection(true)
                     .onExitCommand { archive.clear() }
-                if !archive.query.isEmpty {
-                    Button { archive.clear() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Suche löschen")
-                }
+                Button {
+                    archive.clear()
+                    focused = true
+                } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Suche löschen")
+                    .disabled(!archive.canClearSearch).opacity(archive.canClearSearch ? 1 : 0)
+                    .accessibilityHidden(!archive.canClearSearch)
                 Button { search() } label: {
-                    Image(systemName: "arrow.right").font(.body.bold()).frame(width: 22, height: 24)
+                    Group {
+                        if archive.searching {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.right").font(.body.bold())
+                        }
+                    }.frame(width: 22, height: 24)
                 }.buttonStyle(.borderedProminent).disabled(archive.trimmed.isEmpty || archive.searching)
                     .help("Suchen (↩)")
             }
@@ -37,33 +36,41 @@ struct SearchView: View {
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(focused ? Color.iris : Color.secondary.opacity(0.3),
                                                            lineWidth: focused ? 1.6 : 1))
             .shadow(color: .black.opacity(0.055), radius: 8, y: 3)
-            .frame(maxWidth: idle ? 570 : .infinity)
-            .padding(.horizontal, 28).padding(.vertical, idle ? 24 : 16)
-            if idle {
-                Label("Lokales Archiv · \(archive.status?.messages.formatted() ?? "–") Archivzeilen",
-                      systemImage: "lock").foregroundStyle(.secondary).font(.callout)
-                Spacer()
-                Spacer().frame(height: 40)
-            } else if archive.searching {
-                Spacer()
-                ProgressView("Durchsuche das Archiv …")
-                Spacer()
-            } else if let problem = archive.searchError {
-                Spacer()
-                Text(problem).foregroundStyle(.secondary)
-                Button("Erneut suchen") { search() }.padding()
-                Spacer()
-            } else if let result = archive.results {
-                ResultsView(archive: archive, result: result)
-            }
+            .padding(.horizontal, 28).padding(.vertical, 16)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { focused = true }
         .onChange(of: archive.focusRequest) { focused = true }
     }
+
+    @ViewBuilder
+    private var content: some View {
+        if let result = archive.results {
+            ResultsView(archive: archive, result: result)
+        } else if let problem = archive.searchError {
+            VStack {
+                Text(problem).foregroundStyle(.secondary)
+                Button("Erneut suchen") { search() }.padding()
+            }
+        } else if archive.searching {
+            Text("Durchsuche das Archiv …").foregroundStyle(.secondary)
+        } else {
+            VStack(spacing: 0) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92)
+                    .shadow(color: Color.iris.opacity(0.13), radius: 16, y: 7)
+                Text("Gedächtnis durchsuchen").font(.system(size: 28, weight: .semibold))
+                    .padding(.top, 14)
+                Text("Finde eine Nachricht mit Stichworten oder einer Frage.")
+                    .foregroundStyle(.secondary).font(.title3).padding(.top, 6)
+                Label("Lokales Archiv · \(archive.status?.messages.formatted() ?? "–") Archivzeilen",
+                      systemImage: "lock").foregroundStyle(.secondary).font(.callout).padding(.top, 24)
+            }
+        }
+    }
+
     private func search() {
-        guard !archive.trimmed.isEmpty else { return }
         archive.submit()
-        focused = false
+        focused = true
     }
 }
 
@@ -86,7 +93,7 @@ struct ResultsView: View {
             ForEach(group) { hit in
                 let item = hit.passage
                 Button { archive.select(item) } label: {
-                    HitView(item: item, query: archive.trimmed,
+                    HitView(item: item, query: archive.resultQuery,
                             selected: archive.selected?.ref == item.ref ||
                                 (hit.reply != nil && archive.selected?.ref == hit.reply?.ref),
                             reply: hit.reply != nil)
@@ -104,7 +111,10 @@ struct ResultsView: View {
                     Text("Codex").tag("codex")
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 242)
                     .onChange(of: archive.source) { archive.select(archive.hits.first?.passage) }
-                Spacer()
+                Text("Für „\(archive.resultQuery)“")
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(archive.resultQuery)
                 if result.degraded {
                     Label("Eingeschränkte Suche", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange).help("Der Dienst konnte nur einen Teil der Suche ausführen.")
@@ -126,6 +136,7 @@ struct ResultsView: View {
                                 group(.semantic, "Semantische Vorschläge")
                             }.padding(9)
                         }
+                        .id(archive.resultQuery)
                         .onChange(of: archive.source) {
                             if let first = archive.hits.first { reader.scrollTo(first.id, anchor: .top) }
                         }
@@ -226,7 +237,7 @@ struct OriginalView: View {
                     }
                     Divider()
                     ScrollView {
-                        Text(Highlight(archive.trimmed).styled(page.content)).textSelection(.enabled).font(.system(size: 15))
+                        Text(Highlight(archive.resultQuery).styled(page.content)).textSelection(.enabled).font(.system(size: 15))
                             .lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 5)
                     }.id("\(item.ref)-\(page.offset)")
@@ -240,7 +251,7 @@ struct OriginalView: View {
                                 label: { Image(systemName: "chevron.right") }
                                 .disabled(!page.hasMore).help("Nächster Abschnitt")
                             Spacer()
-                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == Highlight(archive.trimmed).offset(item))
+                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == Highlight(archive.resultQuery).offset(item))
                         }
                     }
                     Divider()

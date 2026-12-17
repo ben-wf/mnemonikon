@@ -154,7 +154,7 @@ struct RootView: View {
             .navigationTitle(archive.screen.rawValue)
             .toolbar {
                 if archive.refreshing { ProgressView().controlSize(.small) }
-                if archive.screen == .search, !archive.query.isEmpty {
+                if archive.screen == .search, archive.canClearSearch {
                     Button { archive.clear() } label: { Label("Suche löschen", systemImage: "eraser") }
                         .help("Suchtext und Treffer aus dem Fenster entfernen (⇧⌘K)")
                 }

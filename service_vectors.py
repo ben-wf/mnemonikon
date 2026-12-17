@@ -12,22 +12,32 @@ from .packed_archive import physical_messages
 from .vector_store import KNNResult, _load_numpy
 
 
-def relevant_passages(ranked_rows, query):
-    """Filter raw E5 cosines before rank fusion loses their magnitude."""
+def score_floor(query):
+    """Minimum cosine for a meaningful semantic search, independent of rank."""
     query = query.strip()
     words = re.findall(r"[^\W_]+", query)
     if not words or (query.startswith('"') and query.endswith('"')):
-        return []
+        return None
     # Short probes and opaque identifiers often resemble unrelated passages.
     # Require stronger evidence and a gap above the local nearest-neighbour
     # tail. A fixed reference rank keeps the cutoff independent of UI limit.
     if len(words) == 1 and any(c.isdigit() for c in words[0]):
+        return None
+    return 0.88 if len(words) == 1 else 0.81
+
+
+REFERENCE_GAP = 0.012
+
+
+def relevant_passages(ranked_rows, query):
+    """Filter raw E5 cosines before rank fusion loses their magnitude."""
+    floor = score_floor(query)
+    if floor is None:
         return []
-    floor = 0.88 if len(words) == 1 else 0.81
     if len(ranked_rows) >= 30:
         # Repeated near-identical passages can occupy the entire shortlist.
         # Do not let those raise the threshold above even a perfect match.
-        floor = max(floor, min(0.94, ranked_rows[29][1] + 0.012))
+        floor = max(floor, min(0.94, ranked_rows[29][1] + REFERENCE_GAP))
     return [row for row in ranked_rows if math.isfinite(row[1]) and row[1] >= floor]
 
 
@@ -117,7 +127,7 @@ class PassageCache:
                 high = batch[-1][0]
             self.snapshot = _Snapshot(identity, version, count, high, tuple(blocks)) if loaded == count else None
 
-    def search(self, profile, query, k):
+    def search(self, profile, query, k, *, minimum=None):
         snapshot = self.snapshot
         if not snapshot or (profile["identity_hash"], profile["data_version"]) != (
             snapshot.identity, snapshot.version
@@ -129,6 +139,12 @@ class PassageCache:
         candidates = []
         for ids, matrix in reversed(snapshot.blocks):
             scores = matrix @ q
+            if minimum is not None:
+                # Desktop scope is resolved after scoring. Keep all possible
+                # matches, even if a different source fills the global top k.
+                for i in np.flatnonzero(scores >= minimum)[::-1]:
+                    candidates.append((ids[i], float(scores[i]), "chunk"))
+                continue
             for i in np.argsort(-scores[::-1], kind="stable")[:k]:
                 candidates.append((ids[-1-i], float(scores[-1-i]), "chunk"))
         candidates.sort(key=lambda hit: -hit[1])

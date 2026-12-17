@@ -14,6 +14,7 @@ from hermes_lcm.externalize import get_large_output_storage_dir
 from hermes_lcm.packed_archive import pack_messages
 from hermes_lcm.reconciliation import Receipts
 from hermes_lcm.retention import reconcile
+from hermes_lcm.service_search import DesktopSearch
 from hermes_lcm.tools import _retrieval_reader
 from hermes_lcm.unified import binding, check_profile, enable
 
@@ -73,6 +74,13 @@ def test_bound_readers_and_retirement(tmp_path, profile):
             assert items.fetch(ref=receipt["ref"])["origin"]["platform"] == "desktop"
             assert [r["ref"] for r in items.recall(query="Kieselstein")["hits"]] == [receipt["ref"]]
             assert not items.recall(query="Geheimprobe")["hits"]
+            search = DesktopSearch(items)
+            assert not search.search(query="Geheimprobe")["hits"]
+            assert search.search(query="Kieselstein", source="hermes")["hits"][0]["ref"] == receipt["ref"]
+            assert not search.search(query="Kieselstein", source="codex")["hits"]
+            assert search.search(query="Dampfschiff", source="hermes")["hits"][0]["ref"] == ref
+            assert search.search(query="Sonnenwind", source="codex")["hits"][0]["ref"] == codex
+            assert search.neighbors(ref=receipt["ref"]) == {"ref": receipt["ref"]}
             client = SimpleNamespace(home=tmp_path, path=directory / "test.sock")
             assert Receipts(client, "hermes").request("ingest", **delivery) == {"inserted": False}
             with closing(sqlite3.connect(tmp_path / "state.db")) as state, state:

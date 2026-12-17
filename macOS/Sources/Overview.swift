@@ -173,7 +173,7 @@ struct PrivacyView: View {
             VStack(alignment: .leading, spacing: 24) {
                 Label("Dein lokales Archiv", systemImage: "lock.shield")
                     .font(.title2.weight(.semibold)).foregroundStyle(Color.iris)
-                explanation("Zugriff", "Die App fragt den Mnemonikon-Dienst auf diesem Mac ab. Die Suche umfasst alle für das gewählte Profil freigegebenen Projekte. Die Auswahl der Quelle filtert nur die angezeigten Treffer.")
+                explanation("Zugriff", "Die App fragt den Mnemonikon-Dienst auf diesem Mac ab. Die Suche umfasst alle für das gewählte Profil freigegebenen Projekte. Suchfilter schränken die Auswahl im Dienst ein. Der Gesprächsverlauf kann auch Nachrichten außerhalb des Filters zeigen.")
                 explanation("Suchverlauf", "Die App führt keinen Suchverlauf. Beim Schließen des Fensters oder Wechseln des Profils werden die Suchansicht und ihre Treffer geleert. Kopierte Inhalte bleiben in der Systemzwischenablage.")
                 explanation("Nachrichten entfernen", "Lösche den Chat in der jeweiligen Ursprungs-App. Bei aktivem Löschabgleich übernimmt Mnemonikon bestätigte Löschungen zeitversetzt. Archivieren allein genügt nicht. Zitate in anderen Gesprächen und Sicherungskopien können erhalten bleiben.")
                 if let status = archive.status { Connections(status: status) }

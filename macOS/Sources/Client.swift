@@ -55,14 +55,18 @@ struct Passage: Decodable, Identifiable, Sendable {
 struct Hit: Decodable, Identifiable, Sendable {
     let passage: Passage
     let reply: Passage?
+    let fingerprint: String?
+    let length: Int?
     var id: String { passage.ref }
 
     enum Match: String, Decodable, Sendable { case text, semantic }
     let match: Match
-    enum CodingKeys: String, CodingKey { case reply, arms, match_type }
+    enum CodingKeys: String, CodingKey { case reply, arms, match_type, fingerprint, total_chars }
     init(from decoder: Decoder) throws {
         passage = try Passage(from: decoder)
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        fingerprint = try fields.decodeIfPresent(String.self, forKey: .fingerprint)
+        length = try fields.decodeIfPresent(Int.self, forKey: .total_chars)
         reply = try fields.decodeIfPresent(Passage.self, forKey: .reply)
         if let kind = try fields.decodeIfPresent(Match.self, forKey: .match_type) {
             match = kind
@@ -76,6 +80,13 @@ struct Hit: Decodable, Identifiable, Sendable {
 struct Results: Decodable, Sendable {
     let hits: [Hit]
     let degraded: Bool
+    let cursor: String?
+    let truncated: Bool
+}
+
+struct Neighbors: Decodable, Sendable {
+    let ref: String
+    let previous, next: Passage?
 }
 
 struct Page: Decodable, Sendable {
@@ -89,13 +100,14 @@ struct Page: Decodable, Sendable {
 }
 
 enum ConnectionProblem: Error, LocalizedError {
-    case offline, unsafe, timeout, invalid, expired, failed, longQuery
+    case offline, unsafe, timeout, invalid, expired, failed, longQuery, expiredSearch
     var errorDescription: String? {
         switch self {
         case .offline: "Der lokale Dienst ist nicht erreichbar. Prüfe das Profil und den Dienst."
         case .unsafe: "Das Profil oder die Verbindung ist nicht privat. Die Anfrage wurde abgebrochen."
         case .timeout: "Der Dienst antwortet zu langsam. Versuche es gleich noch einmal."
         case .invalid: "Die Antwort des Dienstes ist ungültig oder inkompatibel."
+        case .expiredSearch: "Die Trefferliste ist abgelaufen. Bitte suche erneut."
         case .expired: "Die Nachricht wurde entfernt oder hat sich geändert. Suche erneut."
         case .failed: "Der Dienst konnte die Anfrage nicht ausführen."
         case .longQuery: "Bitte kürze die Suchanfrage auf höchstens 4.096 Zeichen."
@@ -172,9 +184,24 @@ struct Client: Sendable {
         throw ConnectionProblem.timeout
     }
 
-    func search(_ query: String) async throws -> Results {
+    func search(_ query: String, options: SearchOptions = SearchOptions(), cursor: String? = nil) async throws -> Results {
         guard query.unicodeScalars.count <= 4096 else { throw ConnectionProblem.longQuery }
-        return try await request("recall", ["query": query, "limit": 20])
+        var params = options.parameters
+        params["query"] = query
+        if let cursor { params["cursor"] = cursor }
+        return try await request("browse", params)
+    }
+
+    func neighbors(_ item: Passage) async throws -> Neighbors {
+        let result: Neighbors = try await request("neighbors", ["ref": item.ref])
+        guard result.ref == item.ref else { throw ConnectionProblem.expired }
+        for neighbor in [result.previous, result.next].compactMap({ $0 }) {
+            guard neighbor.origin.source == item.origin.source,
+                  neighbor.origin.thread_id == item.origin.thread_id,
+                  neighbor.origin.project == item.origin.project,
+                  neighbor.ref != item.ref else { throw ConnectionProblem.expired }
+        }
+        return result
     }
 
     func fetch(_ passage: Passage, at offset: Int) async throws -> Page {
@@ -199,6 +226,7 @@ struct Client: Sendable {
               response.version == 1 else { throw ConnectionProblem.invalid }
         if let error = response.error {
             switch error {
+            case "expired_search": throw ConnectionProblem.expiredSearch
             case "stale_reference": throw ConnectionProblem.expired
             case "version_mismatch": throw ConnectionProblem.invalid
             default: throw ConnectionProblem.failed

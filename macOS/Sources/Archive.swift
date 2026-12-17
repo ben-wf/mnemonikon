@@ -120,7 +120,23 @@ final class Archive {
     // The draft can change while the last search and its original are still visible.
     private(set) var resultQuery = ""
     var canClearSearch: Bool { !query.isEmpty || results != nil }
-    var source = ""
+    var options = SearchOptions() {
+        didSet {
+            guard options != oldValue, online else { return }
+            if !resultQuery.isEmpty || searching {
+                let text = resultQuery.isEmpty ? trimmed : resultQuery
+                resetResults()
+                if !text.isEmpty { runSearch(text) }
+            }
+        }
+    }
+    var expanded: Set<String> = []
+    private(set) var groups: [HitGroup] = []
+    private(set) var loadingMore = false
+    private(set) var moreError: String?
+    private(set) var anchor: Passage?
+    private(set) var neighbors: Neighbors?
+    private(set) var contextFailed = false
     private(set) var results: Results?
     private(set) var searchError: String?
     private(set) var searching = false
@@ -130,6 +146,7 @@ final class Archive {
     private(set) var loadingPage = false
     private(set) var pageOffset = 0
     var focusRequest = 0
+    var listRequest = 0
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var lastCheck: Date?
     @ObservationIgnored private var lastSocket: UInt64?
@@ -162,10 +179,7 @@ final class Archive {
         if let n = status?.pending_messages, n > 0 { return "Indexierung läuft" }
         return "Verbunden"
     }
-    var hits: [Hit] {
-        (results?.hits ?? []).filter { source.isEmpty || $0.passage.origin.source == source }
-            .sorted { $0.match == .text && $1.match == .semantic }
-    }
+    var hits: [Hit] { results?.hits ?? [] }
     var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     // Writable key paths keep SwiftUI from having to adapt an actor-isolated
@@ -181,6 +195,7 @@ final class Archive {
             query = newValue
             lookup?.cancel()
             searching = false
+            loadingMore = false
             searchError = nil
         }
     }
@@ -190,7 +205,7 @@ final class Archive {
             guard newValue != selected?.ref else { return }
             for hit in hits {
                 if hit.id == newValue { select(hit.passage); return }
-                if let reply = hit.reply, reply.ref == newValue { select(reply); return }
+                if let reply = hit.reply, reply.ref == newValue { select(reply, inThread: true); return }
             }
         }
     }
@@ -262,38 +277,86 @@ final class Archive {
     func clear() {
         query = ""
         resetResults()
+        options = SearchOptions()
     }
     private func resetResults() {
         lookup?.cancel()
         results = nil
+        groups = []
+        expanded = []
         resultQuery = ""
-        source = ""
         searchError = nil
+        moreError = nil
         searching = false
+        loadingMore = false
         select(nil)
     }
+
     func submit() {
-        guard online, !trimmed.isEmpty, !searching else { return }
+        guard online, !trimmed.isEmpty else { return }
+        runSearch(trimmed)
+    }
+
+    func loadMore() {
+        guard let cursor = results?.cursor, !searching else { return }
+        runSearch(resultQuery, cursor: cursor)
+    }
+
+    private func runSearch(_ text: String, cursor: String? = nil) {
+        lookup?.cancel()
         searchError = nil
+        moreError = nil
         searching = true
-        let endpoint = client, text = trimmed
+        loadingMore = cursor != nil
+        let endpoint = client, filters = options
         lookup = Task {
             do {
-                let value = try await endpoint.search(text)
+                let value = try await endpoint.search(text, options: filters, cursor: cursor)
                 guard !Task.isCancelled else { return }
+                let combined = (cursor == nil ? [] : hits) + value.hits
                 resultQuery = text
-                results = value
-                select(hits.first?.passage)
+                results = Results(hits: combined, degraded: value.degraded,
+                                  cursor: value.cursor, truncated: value.truncated)
+                groups = HitGroup.collect(combined)
+                if cursor == nil {
+                    expanded = []
+                    select(groups.first?.members.first?.passage)
+                } else if let anchor {
+                    if let group = groups.first(where: { $0.members.contains { $0.id == anchor.ref } }),
+                       group.id != anchor.ref { expanded.insert(group.id) }
+                } else {
+                    select(groups.first?.members.first?.passage)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                resetResults()
-                searchError = error.localizedDescription
+                if cursor != nil {
+                    moreError = error.localizedDescription
+                } else {
+                    resetResults()
+                    searchError = error.localizedDescription
+                }
             }
             searching = false
+            loadingMore = false
         }
     }
-    func select(_ passage: Passage?, offset: Int? = nil) {
+
+    func step(_ delta: Int) {
+        let visible = groups.flatMap { group in
+            expanded.contains(group.id) ? group.members : [group.members[0]]
+        }
+        let index = visible.firstIndex { $0.id == anchor?.ref } ?? -1
+        let next = min(max(0, index + delta), visible.count - 1)
+        if visible.indices.contains(next) { select(visible[next].passage) }
+    }
+
+    func select(_ passage: Passage?, offset: Int? = nil, inThread: Bool = false) {
         detail?.cancel()
+        if !inThread && offset == nil {
+            anchor = passage
+        }
+        neighbors = nil
+        contextFailed = false
         selected = passage
         page = nil
         pageError = nil
@@ -307,6 +370,16 @@ final class Archive {
                 let value = try await endpoint.fetch(passage, at: start)
                 guard !Task.isCancelled else { return }
                 page = value
+                loadingPage = false
+                do {
+                    let adjacent = try await endpoint.neighbors(passage)
+                    guard !Task.isCancelled else { return }
+                    neighbors = adjacent
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if error as? ConnectionProblem == .expired { throw error }
+                    contextFailed = true
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 if error as? ConnectionProblem == .expired {

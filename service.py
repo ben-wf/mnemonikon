@@ -19,6 +19,7 @@ import threading
 
 from .archive_items import ArchiveItems, ItemError
 from .archive_stats import Inventory
+from .service_search import DesktopSearch
 from .config import LCMConfig
 from .core import MemoryCore
 from .local_client import (
@@ -104,6 +105,7 @@ def _prepare_index(core, config):
 class ProfileService:
     def __init__(self, core: MemoryCore, profile: str, config: LCMConfig, *, ledger_history=False):
         self.items = ArchiveItems(core, ledger_history=ledger_history)
+        self.desktop = DesktopSearch(self.items)
         self.profile = profile
         self.config = config
         self.retention = {}
@@ -210,6 +212,7 @@ class ProfileService:
         if type(request["version"]) is not int or request["version"] != VERSION:
             raise ItemError("version_mismatch")
         handler = {"status": self.status, "ingest": self.items.ingest, "statistics": self.inventory.poll,
+                   "browse": self.desktop.search, "neighbors": self.desktop.neighbors,
                    "recall": self.items.recall, "fetch": self.items.fetch}.get(request["method"])
         if handler is None or not isinstance(request["params"], dict):
             raise ItemError("invalid_request")

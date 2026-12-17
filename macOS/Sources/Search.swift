@@ -11,6 +11,11 @@ struct SearchView: View {
                 TextField("Suchbegriff oder Frage", text: $archive.searchText).textFieldStyle(.plain)
                     .focused($focused)
                     .onSubmit { search() }
+                    .onKeyPress(.downArrow) {
+                        guard !archive.hits.isEmpty else { return .ignored }
+                        archive.listRequest += 1
+                        return .handled
+                    }
                     .disableAutocorrection(true)
                     .onExitCommand { archive.clear() }
                 Button {
@@ -37,7 +42,9 @@ struct SearchView: View {
                                                            lineWidth: focused ? 1.6 : 1))
             .shadow(color: .black.opacity(0.055), radius: 8, y: 3)
             .padding(.horizontal, 28).padding(.vertical, 16)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            SearchControls(archive: archive)
+            Divider()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
         .onAppear { focused = true }
         .onChange(of: archive.focusRequest) { focused = true }
@@ -77,11 +84,23 @@ struct SearchView: View {
 struct ResultsView: View {
     @Bindable var archive: Archive
     let result: Results
+    @FocusState private var listFocused: Bool
+    @FocusState private var originalFocused: Bool
+
     @ViewBuilder
-    private func group(_ kind: Hit.Match, _ title: String) -> some View {
-        let group = archive.hits.filter { $0.match == kind }
-        if !group.isEmpty {
-            Text("\(title) · \(group.count)").font(.callout.weight(.semibold))
+    private func row(_ hit: Hit) -> some View {
+        let item = hit.passage
+        Button { archive.select(item); listFocused = true } label: {
+            HitView(item: item, query: archive.resultQuery,
+                    selected: archive.anchor?.ref == item.ref, reply: hit.reply != nil)
+        }.buttonStyle(.plain).id(item.ref)
+    }
+
+    @ViewBuilder
+    private func section(_ kind: Hit.Match, _ title: String) -> some View {
+        let groups = archive.groups.filter { $0.members[0].match == kind }
+        if !groups.isEmpty {
+            Text("\(title) · \(groups.count)").font(.callout.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 8)
             if kind == .semantic {
@@ -90,61 +109,109 @@ struct ResultsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 4)
             }
-            ForEach(group) { hit in
-                let item = hit.passage
-                Button { archive.select(item) } label: {
-                    HitView(item: item, query: archive.resultQuery,
-                            selected: archive.selected?.ref == item.ref ||
-                                (hit.reply != nil && archive.selected?.ref == hit.reply?.ref),
-                            reply: hit.reply != nil)
-                }.buttonStyle(.plain).id(item.ref)
+            ForEach(groups) { group in
+                row(group.members[0])
+                if group.members.count > 1 {
+                    let count = group.members.count - 1
+                    let open = archive.expanded.contains(group.id)
+                    Button {
+                        if open {
+                            archive.expanded.remove(group.id)
+                            if group.members.dropFirst().contains(where: { $0.id == archive.anchor?.ref }) {
+                                archive.select(group.members[0].passage)
+                            }
+                        } else {
+                            archive.expanded.insert(group.id)
+                        }
+                    } label: {
+                        Label(count == 1 ? "Eine weitere Fundstelle" : "\(count) weitere Fundstellen",
+                              systemImage: open ? "chevron.down" : "chevron.right")
+                    }.buttonStyle(.borderless).font(.callout).padding(.bottom, 6)
+                    if open {
+                        ForEach(group.members.dropFirst()) { hit in
+                            row(hit).padding(.leading, 14)
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private var list: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    section(.text, "Worttreffer")
+                    section(.semantic, "Semantische Vorschläge")
+                    if let problem = archive.moreError {
+                        Text(problem).foregroundStyle(.secondary)
+                        Button("Suche wiederholen") { archive.submit() }
+                    } else if result.cursor != nil {
+                        Button(archive.loadingMore ? "Lade …" : "Weitere Treffer laden") {
+                            archive.loadMore()
+                        }.disabled(archive.searching).padding()
+                    } else if result.truncated {
+                        Text("Suchgrenze erreicht. Bitte grenze die Suche weiter ein.").font(.callout)
+                    }
+                }.padding(9)
+            }
+            .id(archive.resultQuery)
+            .focusable().focused($listFocused)
+            .onChange(of: archive.anchor?.ref) {
+                if let ref = archive.anchor?.ref { reader.scrollTo(ref) }
+            }
+            .onChange(of: archive.listRequest) { listFocused = true }
+            .onKeyPress(.downArrow) { archive.step(1); return .handled }
+            .onKeyPress(.upArrow) { archive.step(-1); return .handled }
+            .onKeyPress(.return) { originalFocused = true; return .handled }
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("Herkunft", selection: $archive.source) {
-                    Text("Alle").tag("")
-                    Text("Hermes").tag("hermes")
-                    Text("Codex").tag("codex")
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 242)
-                    .onChange(of: archive.source) { archive.select(archive.hits.first?.passage) }
-                Text("Für „\(archive.resultQuery)“")
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Für „\(archive.resultQuery)“").lineLimit(1).truncationMode(.middle)
                     .help(archive.resultQuery)
+                Spacer()
                 if result.degraded {
-                    Label("Eingeschränkte Suche", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange).help("Der Dienst konnte nur einen Teil der Suche ausführen.")
+                    Label("Semantik nicht verfügbar", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
-                Text(archive.hits.count == 1 ? "1 Ergebnis" : "\(archive.hits.count) Ergebnisse")
-                    .foregroundStyle(.secondary).help("Der Filter gilt für die bis zu 20 besten Treffer.")
-            }.padding(.horizontal, 28).padding(.bottom, 14)
+                let count = archive.hits.count
+                Text(count == 1 ? "1 Fundstelle" : "\(count) Fundstellen")
+                    .help("Anzahl der bisher geladenen Nachrichten einschließlich Wiederholungen.")
+            }.foregroundStyle(.secondary).font(.callout)
+                .padding(.horizontal, 28).padding(.vertical, 9)
             Divider()
             if archive.hits.isEmpty {
-                ContentUnavailableView("Keine Treffer", systemImage: "magnifyingglass",
-                    description: Text(result.hits.isEmpty ? "Probiere andere Begriffe oder eine kürzere Frage."
-                                      : "Unter den besten Treffern ist keine Nachricht aus dieser Quelle."))
+                ContentUnavailableView {
+                    Label(archive.options.mode == "semantic" && result.degraded
+                          ? "Suche nicht verfügbar" : "Keine Treffer", systemImage: "magnifyingglass")
+                } description: {
+                    Text(archive.options.mode == "semantic" && result.degraded
+                         ? "Die semantische Suche ist gerade nicht verfügbar."
+                         : "Prüfe die Schreibweise oder versuche eine kürzere Frage.")
+                } actions: {
+                    if archive.options != SearchOptions() {
+                        Button("Alle Quellen und Filter zurücksetzen") { archive.options = SearchOptions() }
+                    } else if archive.resultQuery.hasPrefix("\"") && archive.resultQuery.hasSuffix("\"") {
+                        Button("Ohne Anführungszeichen suchen") {
+                            archive.searchText = archive.resultQuery.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                            archive.submit()
+                        }
+                    } else {
+                        Button("Suchtext bearbeiten") { archive.focusRequest += 1 }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
-                    ScrollViewReader { reader in
-                        ScrollView {
-                            LazyVStack(spacing: 4) {
-                                group(.text, "Worttreffer")
-                                group(.semantic, "Semantische Vorschläge")
-                            }.padding(9)
-                        }
-                        .id(archive.resultQuery)
-                        .onChange(of: archive.source) {
-                            if let first = archive.hits.first { reader.scrollTo(first.id, anchor: .top) }
-                        }
-                    }.frame(minWidth: 235, idealWidth: 300, maxWidth: 375)
+                    list.frame(minWidth: 235, idealWidth: 300, maxWidth: 375)
                     OriginalView(archive: archive).frame(minWidth: 355, maxWidth: .infinity)
+                        .focusable().focused($originalFocused)
+                        .onKeyPress(.escape) { listFocused = true; return .handled }
                 }
             }
-        }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -205,6 +272,24 @@ struct OriginalView: View {
                         }.help("Mnemonikon-Referenz kopieren")
                     }
                 }
+                HStack {
+                    Button {
+                        archive.select(archive.neighbors?.previous, inThread: true)
+                    } label: { Label("Zurück", systemImage: "chevron.left") }
+                        .disabled(archive.neighbors?.previous == nil).help("Vorherige Nachricht im Gespräch")
+                    Spacer()
+                    if archive.contextFailed {
+                        Text("Kontext fehlt").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let anchor = archive.anchor, anchor.ref != item.ref {
+                        Button("Zum Treffer") { archive.select(anchor) }
+                    }
+                    Spacer()
+                    Button {
+                        archive.select(archive.neighbors?.next, inThread: true)
+                    } label: { Label("Weiter", systemImage: "chevron.right") }
+                        .disabled(archive.neighbors?.next == nil).help("Nächste Nachricht im Gespräch")
+                }.controlSize(.small)
                 if let hit = archive.hits.first(where: { $0.id == item.ref || $0.reply?.ref == item.ref }),
                    let reply = hit.reply {
                     Picker("Nachricht", selection: $archive.selectedReference) {
@@ -251,7 +336,7 @@ struct OriginalView: View {
                                 label: { Image(systemName: "chevron.right") }
                                 .disabled(!page.hasMore).help("Nächster Abschnitt")
                             Spacer()
-                            Button("Fundstelle") { archive.select(item) }.disabled(page.offset == Highlight(archive.resultQuery).offset(item))
+                            Button("Fundstelle") { archive.select(item, inThread: true) }.disabled(page.offset == Highlight(archive.resultQuery).offset(item))
                         }
                     }
                     Divider()

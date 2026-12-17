@@ -134,7 +134,6 @@ struct RootView: View {
                             .buttonStyle(.borderless).disabled(archive.refreshing)
                             .help("Status aktualisieren (⌘R)")
                     }
-                    PreferencesButton().buttonStyle(.borderless).font(.callout)
                 }.padding(16)
             }.navigationSplitViewColumnWidth(min: 186, ideal: 205, max: 260)
         } detail: {

@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory(prefix="mmk-ui-", dir="/tmp") as tmp:
         for index, (source, role, content) in enumerate(records):
             client.request("ingest", source=source, role=role, content=content, item_id=str(index),
                            thread_id="skizzenbuch-" + source, turn_id="1", timestamp="2026-03-12T09:15:00Z")
+        for index in range(25):
+            client.request("ingest", source="codex", role="user", content=f"Segelprobe {index}",
+                           item_id=str(index), thread_id="logbuch", turn_id=str(index),
+                           project="/tmp/Hafen", timestamp="2026-03-12T09:15:00Z")
         subprocess.run([sys.argv[1], tmp, *sys.argv[2:]], check=True, timeout=60)
     finally:
         server.terminate()

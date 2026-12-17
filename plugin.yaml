@@ -283,7 +283,7 @@ config_schema:
   embedding_auto_index:
     type: bool
     label: "Automatically index new archive text"
-    description: "With local-e5, index new message text from every role and new leaf summaries in the background. Requires embedding warmup."
+    description: "With local-e5, index new conversation text and leaf summaries, skipping tool calls, results and known notices in the background. Requires embedding warmup."
     default: false
   embeddings_enabled:
     type: bool

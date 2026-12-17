@@ -137,3 +137,52 @@ def test_consolidation_checks_native_data_before_binding(tmp_path):
         items = ArchiveItems(core)
         assert not items.recall(query="Saatgut")["hits"]
         assert items.fetch(ref=codex)["content"] == "Windrad"
+
+
+def test_inventory_counts_shared_messages_and_retains_historical_tool_vectors(profile):
+    import threading
+    from hermes_lcm.archive_stats import measure
+    from hermes_lcm.embedding_follow import _follow_batch, enroll
+    from hermes_lcm.embedding_provider import EmbeddedDocumentBatch
+    from hermes_lcm.vector_store import VectorStore
+
+    directory, _, _ = profile
+    stop = threading.Event()
+    calls = []
+
+    class Provider:
+        provider_id = "local-e5"
+        model_id = "intfloat/multilingual-e5-small"
+
+        def embed_follow_batches(self, texts):
+            for i, text in enumerate(texts):
+                calls.append(text)
+                yield EmbeddedDocumentBatch((i,), ([1, 0],))
+
+    with MemoryCore(directory) as core, closing(VectorStore(core.db_path)) as store:
+        items = ArchiveItems(core, ledger_history=True)
+        for msg in (dict(role="assistant", content="invoke", tool_calls=[{"id": "test"}]),
+                    dict(role="user", content="[IMPORTANT: Background process 1 completed]"),
+                    dict(role="user", content="internal message")):
+            items.store.append("one", msg, source="cli")
+        tool = items.store.append("one", dict(role="tool", content="diagnostic " * 100), source="cli")
+        store.ensure_chunk_schema()
+        store.register_profile(Provider.model_id, "local-e5", 2, task="chunk")
+        identity = store._identity_from_profile(store._current_chunk_profile())
+        store.record_chunk_embedding(f"{tool}:0", Provider.model_id, [1, 0], store_id=tool,
+                                     chunk_index=0, char_start=0, char_end=10, token_estimate=5,
+                                     identity=identity)
+        enroll(core.db_path, include_history=True)
+        _follow_batch(store, Provider(), "chunk", stop)
+        assert calls == ["Dampfschiff", "Sonnenwind", "internal message"]
+        files = directory / "lcm-large-outputs"
+        files.mkdir(exist_ok=True)
+        (files / "example.json").write_bytes(b"{}")
+        (files / "link.json").symlink_to(files / "example.json")
+        stats = measure(core.db_path, True, stop)
+        assert stats["rows"] == 6 and stats["external_bytes"] == 2
+        assert stats["calls"] == stats["outputs"] == stats["notices"] == stats["other"] == 1
+        assert stats["covered"] == stats["conversations"] == stats["conversation_chunks"] == 2
+        assert stats["indexed_chunks"] == 4 and stats["technical_chunks"] == 1
+        assert stats["sources"]["hermes"] == stats["sources"]["codex"] == {"messages": 1, "covered": 1}
+        assert measure(core.db_path, False, stop)["conversations"] == 1

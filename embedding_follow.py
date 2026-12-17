@@ -11,6 +11,7 @@ import threading
 
 from .chunking import full_message_chunks
 from .embedding_provider import LocalE5Provider, resolve_provider
+from .service_fts import is_notice
 from .vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,14 @@ def follow_cursor(db, task, identity_hash):
     ).fetchone()[0])
 
 
+HAS_CALLS_SQL = "tool_calls IS NOT NULL AND tool_calls NOT IN ('[]','null','')"
+CONVERSATION_SQL = f"role IN ('user','assistant') AND NOT ({HAS_CALLS_SQL})"
+
+
+def conversation_text(text):
+    return bool(text and text.strip()) and not is_notice(text)
+
+
 def _follow_batch(store, provider, task, stop):
     db = store.connection
     profile = _profile(store, task)
@@ -61,7 +70,9 @@ def _follow_batch(store, provider, task, stop):
     visible = (" AND suppressed_at IS NULL" if task == "summary"
                and "suppressed_at" in store._table_columns("summary_nodes") else "")
     if task == "chunk":
-        query = "SELECT store_id, content FROM messages WHERE store_id>? ORDER BY store_id LIMIT ?"
+        # Keep the cursor moving over excluded rows without reading pooled tool bodies.
+        query = f"""SELECT store_id, CASE WHEN {CONVERSATION_SQL}
+                    THEN content END FROM messages WHERE store_id>? ORDER BY store_id LIMIT ?"""
     else:
         query = ("SELECT node_id,summary FROM summary_nodes WHERE depth=0 AND node_id>? "
                  f"{visible} ORDER BY node_id LIMIT ?")
@@ -69,17 +80,28 @@ def _follow_batch(store, provider, task, stop):
     if not sources:
         return False
 
+    if not _publish(store, provider, stop, sources, task, identity, visible):
+        return False
+    with store._write_transaction():
+        db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (key, str(sources[-1][0])))
+    return len(sources) == _SOURCE_BATCH
+
+
+def _publish(store, provider, stop, sources, task, identity, visible=""):
+    db = store.connection
     work = []
     original = {}
     for source_id, text in sources:
         original[source_id] = text
-        if not text or not text.strip():
-            continue
         if task == "summary":
+            if not text or not text.strip():
+                continue
             if not db.execute("SELECT 1 FROM lcm_embedding_meta WHERE identity_hash=? AND embedded_id=?",
                               (identity.identity_hash, str(source_id))).fetchone():
                 work.append((source_id, None, text))
         else:
+            if not conversation_text(text):
+                continue
             known = {r[0] for r in db.execute(
                 "SELECT chunk_index FROM lcm_chunk_meta WHERE store_id=? AND identity_hash=?",
                 (source_id, identity.identity_hash))}
@@ -102,7 +124,8 @@ def _follow_batch(store, provider, task, stop):
                     raise RuntimeError("Unexpected local embedding batch order")
                 done += 1
                 source_id, chunk, _ = work[index]
-                sql = ("SELECT content FROM messages WHERE store_id=?" if chunk is not None
+                sql = (f"SELECT content FROM messages WHERE store_id=? AND {CONVERSATION_SQL}"
+                       if chunk is not None
                        else "SELECT summary FROM summary_nodes WHERE node_id=?" + visible)
                 current = db.execute(sql, (source_id,)).fetchone()
                 if current is None or current[0] != original[source_id]:
@@ -116,9 +139,7 @@ def _follow_batch(store, provider, task, stop):
                         char_end=chunk.char_end, token_estimate=chunk.token_estimate, identity=identity)
     if done != len(work):
         raise RuntimeError("Local embedding worker returned an incomplete batch")
-    with store._write_transaction():
-        db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (key, str(sources[-1][0])))
-    return len(sources) == _SOURCE_BATCH
+    return True
 
 
 def follow_once(path, config, stop):

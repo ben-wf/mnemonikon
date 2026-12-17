@@ -72,7 +72,8 @@ ingest with the same identity and payload to resolve an uncertain commit.
 
 | Method | Input and result |
 | --- | --- |
-| `status` | Archive ID, message count, FTS row count and embedding mode. FTS row count alone cannot prove index integrity. |
+| `status` | Archive ID, raw row count, FTS row count and embedding mode. FTS row count alone cannot prove index integrity. |
+| `statistics` | No arguments. If `status.supports_statistics` is true, poll until `inventory` is non-null. The first request starts an independent read-only scan. Snapshots have their own timestamp and are reused for 30 seconds. |
 | `ingest` | Source, thread, turn and item IDs, user or assistant role, up to 200,000 text characters with an optional project and original timestamp in Unix seconds or ISO 8601 with timezone. Returns a stable reference and an inserted flag. |
 | `recall` | Query and optional limit (1–20). Returns ranked excerpts, character offsets, origins, references, search arms and coverage. |
 | `fetch` | Reference, optional character offset and limit (1–16,000). Returns the stored text window, total character count and origin. |
@@ -119,7 +120,17 @@ worker can fall back to full text within the prompt hook timeout. Inspect
 the hit arms and coverage to distinguish the two paths. The original
 Hermes plugin still uses disposable workers when running independently.
 
-On first enrollment the service includes existing messages in its own archive.
+On first enrollment the service starts with the existing rows in its own archive.
+Automatic E5 indexing skips tool calls, tool results, system roles and known
+controller notices. Conversation text and leaf summaries remain eligible.
+The archive keeps all existing tool vectors. Native Hermes can still use
+them. Future diagnostic details confined to tool results can be found with
+literal Hermes full-text searches or through summaries that preserve them.
+For example, use native `lcm_grep` with `role="tool"` and
+`session_scope="all"` for a known diagnostic code. Native mixed Local E5
+recall also prioritizes a literal tool match if otherwise all available
+result slots would go to vector-only hits. A paraphrase may miss a detail
+present only in unembedded output.
 Subsequent runs resume the saved cursor. Ingestion wakes the background indexer.
 Status reports pending message rows, distinct messages with active chunks and
 the number of chunks. A partial batch can have published chunks ahead of its
@@ -144,3 +155,28 @@ and reserves time for semantic search. The resident E5 matrix includes
 conversation passages only. Status counts all archived chunks, including
 historical tool outputs. A full semantic scan therefore describes the
 searchable conversation vectors, not every row in the archive.
+
+## Recover older conversations
+
+A migrated archive can already have an enrollment boundary. Run the
+following from the parent of the `mnemonikon` package, using the service
+interpreter, the corresponding archive profile and its trusted E5 home.
+
+```sh
+python3 -B -m mnemonikon.conversation_index --directory "$HOME/.mnemonikon/profiles/personal" --e5-home "$HOME/.hermes"
+```
+
+This writes missing Local E5 conversation chunks up to the original
+enrollment boundary. It checks the active profile and stored source text
+before publishing each batch. Run the same command after interruption.
+The count reports checked messages, including previously completed ones.
+It leaves the live cursors, original messages, summaries and existing
+tool vectors alone. The interactive service can return bounded vector
+coverage while its passage cache is changing.
+
+The optional inventory counts shared nonempty conversation messages by
+source. Each message with at least one active E5 chunk counts once toward
+coverage. This is separate from the cursor and does not certify every
+span of a long message. Counts are by archive row before search deduplication.
+Other rows include private, unapproved and empty entries. The external
+size counts regular JSON files in the profile's default large-output folder.

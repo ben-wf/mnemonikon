@@ -40,7 +40,7 @@ struct SearchView: View {
             .frame(maxWidth: idle ? 570 : .infinity)
             .padding(.horizontal, 28).padding(.vertical, idle ? 24 : 16)
             if idle {
-                Label("Lokales Archiv · \(archive.status?.messages.formatted() ?? "–") Nachrichten",
+                Label("Lokales Archiv · \(archive.status?.messages.formatted() ?? "–") Archivzeilen",
                       systemImage: "lock").foregroundStyle(.secondary).font(.callout)
                 Spacer()
                 Spacer().frame(height: 40)

@@ -39,23 +39,24 @@ def test_new_text_is_resumable_and_local(tmp_path, monkeypatch):
         messages.append("old", {"role": "user", "content": "historical"})
         dag.add_node(SummaryNode(session_id="old", summary="old summary"))
         follow.enroll(path)
-        for role, content in [("user", "yes"), ("assistant", "ok"), ("tool", "interrupt here"),
+        for role, content in [("user", "yes"), ("assistant", "ok"), ("tool", "tool output"),
+                              ("assistant", "interrupt here"), ("user", "[ASYNC DELEGATION COMPLETE]"),
                               ("system", "session instruction"), ("assistant", "")]:
             messages.append("new", dict(role=role, content=content))
         dag.add_node(SummaryNode(session_id="new", summary="new summary"))
         follow.follow_once(path, config, stop)
         follow.enroll(path)
         follow.follow_once(path, config, stop)
-        assert calls == ["new summary", "yes", "ok", "interrupt here", "interrupt here", "session instruction"]
+        assert calls == ["new summary", "yes", "ok", "interrupt here", "interrupt here"]
         follow.follow_once(path, config, stop)
-        assert len(calls) == 6
+        assert len(calls) == 5
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("SELECT COUNT(*) FROM lcm_chunk_meta").fetchone()[0] == 4
+            assert db.execute("SELECT COUNT(*) FROM lcm_chunk_meta").fetchone()[0] == 3
             assert db.execute("SELECT COUNT(*) FROM lcm_e5_passages").fetchone()[0] == 1
         config.embedding_provider = "voyage"
         messages.append("new", {"role": "user", "content": "local only"})
         follow.follow_once(path, config, stop)
-        assert len(calls) == 6
+        assert len(calls) == 5
 
 
 def test_local_follow_reuses_load_and_resumes_partial_responses(monkeypatch):
@@ -106,3 +107,82 @@ def test_worker_yields_between_texts_and_always_completes_first(monkeypatch):
     clock[0] = 100
     assert list(worker._texts_for_request(job, 0.)) == ["a"]
     assert list(worker._texts_for_request({"texts": job["texts"]}, 0.)) == job["texts"]
+
+
+def test_recover_preserves_cursor_and_excludes_tool_data(tmp_path):
+    from hermes_lcm.conversation_index import recover
+    import pytest
+
+    path = tmp_path / "archive.db"
+    calls = []
+
+    class Provider:
+        provider_id = "local-e5"
+        model_id = "intfloat/multilingual-e5-small"
+
+        def embed_follow_batches(self, texts):
+            for i, text in enumerate(texts):
+                calls.append(text)
+                yield EmbeddedDocumentBatch((i,), (PassageVector([1, 0], [(0, len(text), [1, 0])]),))
+
+    stop = threading.Event()
+    with closing(MessageStore(path)) as messages, closing(SummaryDAG(path)), closing(VectorStore(path)) as store:
+        store.register_profile(Provider.model_id, "local-e5", 2, task="chunk")
+        for role, content in [("tool", "result"), ("assistant", "a call"), ("user", "question"),
+                              ("user", "[IMPORTANT: Background process 1 completed]"),
+                              ("system", "session"), ("assistant", "answer")]:
+            msg = dict(role=role, content=content)
+            if content == "a call":
+                msg["tool_calls"] = [{"id": "test"}]
+            messages.append("old", msg)
+        follow.enroll(path)
+        messages.append("live", dict(role="user", content="new"))
+        profile = store._current_chunk_profile()
+        def get_cursor():
+            return follow.follow_cursor(store.connection, "chunk", profile["identity_hash"])
+        prior = get_cursor()
+        run = recover(store, Provider(), stop, batch_size=1)
+        assert next(run) == 1
+        stop.set()
+        assert list(run) == []
+        stop.clear()
+        assert list(recover(store, Provider(), stop)) == [2]
+        assert list(recover(store, Provider(), stop)) == [2]
+        assert calls == ["question", "answer"]
+        assert get_cursor() == prior
+        follow._follow_batch(store, Provider(), "chunk", stop)
+        assert calls[-1] == "new"
+        item = messages.append("live", dict(role="user", content="remove"))
+        store.connection.execute("DELETE FROM messages WHERE store_id=?", (item,))
+        with pytest.raises(RuntimeError, match="source changed"):
+            follow._publish(store, Provider(), stop, [(item, "remove")], "chunk",
+                            store._identity_from_profile(profile))
+        assert not store.connection.execute(
+            "SELECT 1 FROM lcm_chunk_meta WHERE store_id=?", (item,)).fetchone()
+
+
+def test_local_e5_preserves_literal_tool_evidence_against_double_votes(tmp_path, monkeypatch):
+    from hermes_lcm.core import MemoryCore
+    from hermes_lcm.embedding_provider import LocalE5Provider
+
+    model = "intfloat/multilingual-e5-small"
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-e5",
+                       embedding_model=model, local_e5_home=str(tmp_path / "model"))
+    monkeypatch.setattr(LocalE5Provider, "_request", lambda *a, **kw: [{"mean": [1, 0]}])
+    with MemoryCore(tmp_path, config=config) as core, closing(VectorStore(core.db_path)) as store:
+        store.ensure_chunk_schema()
+        for task in ("summary", "chunk"):
+            store.register_profile(model, "local-e5", 2, task=task)
+        tool, = core.append(source="hermes", thread_id="one",
+                            messages=[dict(role="tool", content="ENOSPC: no space left")])
+        other, = core.append(source="hermes", thread_id="two",
+                             messages=[dict(role="user", content="another task")])
+        node = core._storage.dag.add_node(SummaryNode(
+            session_id="hermes:two", summary="another task", source_type="messages", source_ids=[other]))
+        store.record_embedding(str(node), "summary", model, PassageVector([1, 0], [(0, 12, [1, 0])]),
+                               identity=store._identity_from_profile(store._current_profile()))
+        store.record_chunk_embedding(f"{other}:0", model, [1, 0], store_id=other,
+                                     chunk_index=0, char_start=0, char_end=12, token_estimate=3,
+                                     identity=store._identity_from_profile(store._current_chunk_profile()))
+        hit, = core.recall("ENOSPC", limit=1)["hits"]
+        assert hit["store_id"] == tool and hit["arms"] == ["fts"]

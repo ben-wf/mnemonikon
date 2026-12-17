@@ -48,7 +48,7 @@ struct Mnemonikon: App {
         MenuBarExtra {
             Text("Mnemonikon · \(archive.state)")
             if let status = archive.status {
-                Text("\(status.profile) · \(status.messages.formatted()) Nachrichten")
+                Text("\(status.profile) · \(status.messages.formatted()) Archivzeilen")
                 if let pending = status.pending_messages {
                     Text("\(pending.formatted()) ausstehend · \(status.e5_backend?.uppercased() ?? "E5")")
                 }

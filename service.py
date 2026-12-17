@@ -18,6 +18,7 @@ import sys
 import threading
 
 from .archive_items import ArchiveItems, ItemError
+from .archive_stats import Inventory
 from .config import LCMConfig
 from .core import MemoryCore
 from .local_client import (
@@ -111,6 +112,7 @@ class ProfileService:
         self.pending = set()
         self.wake = asyncio.Event()
         self.stop = threading.Event()
+        self.inventory = Inventory(core.db_path, ledger_history, self.stop)
         if config.embedding_auto_index:
             from .service_vectors import PassageCache
 
@@ -126,7 +128,7 @@ class ProfileService:
             SELECT (SELECT COUNT(*) FROM messages), (SELECT COUNT(*) FROM messages_fts_docsize)
         """).fetchone()
         result = {"profile": self.profile, "archive_id": self.items.archive_id,
-                  "messages": messages, "fts_rows": indexed,
+                  "messages": messages, "fts_rows": indexed, "supports_statistics": True,
                   "embeddings": self.config.embedding_provider or "disabled"}
         runtime = getattr(self.config, "_local_e5_runtime", None)
         if runtime is not None:
@@ -207,7 +209,7 @@ class ProfileService:
             raise ItemError("invalid_request")
         if type(request["version"]) is not int or request["version"] != VERSION:
             raise ItemError("version_mismatch")
-        handler = {"status": self.status, "ingest": self.items.ingest,
+        handler = {"status": self.status, "ingest": self.items.ingest, "statistics": self.inventory.poll,
                    "recall": self.items.recall, "fetch": self.items.fetch}.get(request["method"])
         if handler is None or not isinstance(request["params"], dict):
             raise ItemError("invalid_request")
@@ -293,6 +295,7 @@ class ProfileService:
             if self.pending:
                 await asyncio.gather(*self.pending)
             await server.wait_closed()
+            await asyncio.to_thread(self.inventory.close)
             if sync:
                 await sync
             if worker:

@@ -6,10 +6,26 @@ struct Status: Decodable, Sendable {
     let archive_id: String
     let messages, fts_rows: Int
     let embeddings: String
-    let unified: Bool?
+    let unified, supports_statistics: Bool?
     let e5_backend: String?
     let pending_messages, indexed_chunks, messages_with_chunks: Int?
     let deletion_sync: [String: String]?
+}
+
+struct Inventory: Decodable, Sendable {
+    struct SourceCounts: Decodable, Sendable {
+        let messages, covered: Int
+    }
+    let archive_id: String
+    let measured_at: Double
+    let rows, summaries, conversations, covered, conversation_chunks: Int
+    let calls, outputs, notices, other, technical_chunks, indexed_chunks: Int
+    let sources: [String: SourceCounts]
+    let external_bytes: Int64?
+}
+
+private struct Scan: Decodable, Sendable {
+    let inventory: Inventory?
 }
 
 struct Origin: Decodable, Sendable, Equatable {
@@ -139,6 +155,20 @@ struct Client: Sendable {
         let status: Status = try await request("status", [:])
         guard status.profile == profile else { throw ConnectionProblem.invalid }
         return status
+    }
+
+    func inventory(for archiveID: String) async throws -> Inventory {
+        for _ in 0..<90 {
+            let scan: Scan = try await request("statistics", [:])
+            if let value = scan.inventory {
+                guard value.archive_id == archiveID, value.covered <= value.conversations,
+                      value.conversations + value.calls + value.outputs + value.notices + value.other == value.rows
+                else { throw ConnectionProblem.invalid }
+                return value
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw ConnectionProblem.timeout
     }
 
     func search(_ query: String) async throws -> Results {

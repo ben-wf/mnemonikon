@@ -308,3 +308,20 @@ def test_full_hermes_queue_recovers_after_service_start_without_new_prompt(home,
                 assert live.request("recall", query="Wolkenbruch")["hits"][0]["origin"]["turn_id"] == "first"
         finally:
             stop.set()
+
+
+def test_explicit_statistics_no_content_and_no_index(home):
+    with running(home) as (_, client):
+        client.request("ingest", **ITEM)
+        assert client.request("status")["supports_statistics"]
+        assert client.request("statistics") == {"inventory": None}
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            stats = client.request("statistics")["inventory"]
+            if stats is not None:
+                break
+            time.sleep(.02)
+        assert stats["rows"] == stats["conversations"] == 1
+        assert stats["covered"] == stats["indexed_chunks"] == 0
+        assert ITEM["content"] not in str(stats)
+        assert stats == client.request("statistics")["inventory"]

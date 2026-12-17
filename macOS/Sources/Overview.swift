@@ -3,6 +3,9 @@ import SwiftUI
 struct Overview: View {
     let archive: Archive
     let status: Status
+    @State private var inventory: Inventory?
+    @State private var scanFailed = false
+    @State private var scanning = false
 
     var body: some View {
         ScrollView {
@@ -23,44 +26,123 @@ struct Overview: View {
                         .disabled(archive.refreshing)
                 }
                 HStack(spacing: 13) {
-                    Metric(symbol: "text.bubble", title: "Nachrichten", value: status.messages.formatted(), tint: .iris)
+                    Metric(symbol: "tray.full", title: "Archivzeilen", value: status.messages.formatted(), tint: .iris)
                     Metric(symbol: "doc.text.magnifyingglass", title: "Volltexteinträge", value: status.fts_rows.formatted(), tint: .lagoon)
                     Metric(symbol: "internaldrive", title: "Datenbank", value: archive.size.map {
                         ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
                     } ?? "–", tint: .blue)
                     .help("Dateigröße von Datenbank und Schreibprotokoll, ohne ausgelagerte Inhalte")
                 }
+                if let current = inventory, current.archive_id == status.archive_id {
+                    CountsView(data: current, databaseSize: archive.size)
+                }
+                if scanning {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Gespräche und Werkzeuge werden gezählt …")
+                    }.foregroundStyle(.secondary)
+                } else if scanFailed {
+                    Text("Statistik konnte nicht aktualisiert werden. Versuche es mit ⌘R erneut.")
+                        .foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Semantische Suche").font(.headline)
+                    Text("Laufende Indexierung").font(.headline)
                     GroupBox {
-                        VStack(alignment: .leading, spacing: 13) {
+                        VStack(alignment: .leading, spacing: 12) {
                             InfoRow("Modell", value: status.embeddings == "local-e5" ?
-                                           "Multilingual E5 Small" : status.embeddings == "disabled" ? "Deaktiviert" : status.embeddings)
+                                    "Multilingual E5 Small" : status.embeddings == "disabled" ? "Deaktiviert" : status.embeddings)
                             if let backend = status.e5_backend {
                                 InfoRow("Ausführung", value: backend == "mlx" ? "MLX · Apple GPU" : backend.uppercased())
                             }
-                            if let chunks = status.indexed_chunks, let pending = status.pending_messages {
-                                Divider()
-                                InfoRow("Indexierte Textabschnitte", value: chunks.formatted())
-                                if let covered = status.messages_with_chunks {
-                                    InfoRow("Nachrichten mit Vektoren", value: covered.formatted())
-                                }
-                                InfoRow("Noch zu prüfen", value: pending.formatted())
-                                if status.messages > 0 {
-                                    ProgressView(value: Double(max(0, status.messages - pending)), total: Double(status.messages))
-                                        .tint(pending == 0 ? .lagoon : .iris).accessibilityLabel("Indexierungsfortschritt")
-                                }
+                            if let pending = status.pending_messages {
+                                InfoRow("Neue Archivzeilen in der Warteschlange", value: pending.formatted())
                             }
-                        }.frame(maxWidth: .infinity, alignment: .leading).monospacedDigit().padding(12)
+                            if status.supports_statistics != true, let count = status.indexed_chunks {
+                                InfoRow("Indexierte Textabschnitte", value: count.formatted())
+                            }
+                        }.monospacedDigit().padding(12)
                     }
-                    if status.pending_messages != nil {
-                        Text("Der Fortschritt zählt geprüfte Nachrichten. Eine Nachricht kann mehrere Textabschnitte oder keinen Vektor haben.")
+                    Text("Die Warteschlange erfasst nur neue Zeilen. Ältere Lücken sind in der Gesprächsabdeckung sichtbar.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
                 }
                 Connections(status: status)
             }.padding(30).frame(maxWidth: 890, alignment: .leading)
         }
+        .task(id: archive.updated) {
+            guard status.supports_statistics == true else { return }
+            scanFailed = false
+            scanning = true
+            do {
+                let latest = try await archive.client.inventory(for: status.archive_id)
+                try Task.checkCancellation()
+                inventory = latest
+            } catch {
+                if Task.isCancelled { return }
+                scanFailed = true
+            }
+            scanning = false
+        }
+    }
+}
+
+private struct CountsView: View {
+    let data: Inventory
+    let databaseSize: Int64?
+
+    private func bytes(_ size: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Gesprächsabdeckung").font(.headline)
+                Spacer()
+                Text(Date(timeIntervalSince1970: data.measured_at), style: .time)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 12) {
+                    InfoRow("Nachrichten mit E5-Vektoren",
+                            value: "\(data.covered.formatted()) von \(data.conversations.formatted())")
+                    if data.conversations > 0 {
+                        ProgressView(value: Double(data.covered), total: Double(data.conversations))
+                            .tint(.lagoon).accessibilityLabel("Gesprächsabdeckung")
+                    }
+                    ForEach(["hermes", "codex"], id: \.self) { source in
+                        if let count = data.sources[source] {
+                            InfoRow(source == "hermes" ? "Hermes" : "Codex",
+                                    value: "\(count.covered.formatted()) von \(count.messages.formatted())")
+                        }
+                    }
+                    InfoRow("Ohne E5-Vektor", value: (data.conversations - data.covered).formatted())
+                }.padding(12)
+            }
+            Text("Gezählt werden freigegebene Textnachrichten ohne Werkzeugaufrufe und erkannte Systemmeldungen. Ein Vektor pro Nachricht genügt für die Abdeckung.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Archivbestand").font(.headline).padding(.top, 8)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 12) {
+                    InfoRow("Gesprächsnachrichten", value: data.conversations.formatted())
+                    InfoRow("Nachrichten mit Werkzeugaufrufen", value: data.calls.formatted())
+                    InfoRow("Werkzeugausgaben", value: data.outputs.formatted())
+                    InfoRow("Erkannte Systemmeldungen", value: data.notices.formatted())
+                    InfoRow("Sonstige und leere Zeilen", value: data.other.formatted())
+                    Divider()
+                    InfoRow("Zusammenfassungen", value: data.summaries.formatted())
+                    InfoRow("Gesprächsvektoren", value: data.conversation_chunks.formatted())
+                    InfoRow("Werkzeug- und Systemvektoren", value: data.technical_chunks.formatted())
+                    InfoRow("Alle Nachrichtenvektoren", value: data.indexed_chunks.formatted())
+                    if let external = data.external_bytes {
+                        Divider()
+                        InfoRow("Ausgelagerte Dateien", value: bytes(external))
+                        if let db = databaseSize {
+                            InfoRow("Datenbank und ausgelagerte Dateien", value: bytes(external + db))
+                        }
+                    }
+                }.padding(12)
+            }
+        }.monospacedDigit()
     }
 }
 

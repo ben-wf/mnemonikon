@@ -338,6 +338,12 @@ profile names, hook trust, the watcher and Desktop admission first.
 `pending_messages` measures E5 cursor backlog. A zero value alone cannot
 prove every older row has a vector. Check the hit's `fts` and `chunk` arms.
 
+Automatic Local E5 indexing covers conversations and leaf summaries.
+Tool calls, tool results and known process notices stay out of new
+message embeddings. Existing tool vectors remain available to Hermes.
+After migrating an archive, [recover older conversation vectors](docs/local-service.md#recover-older-conversations)
+and check coverage by source in the macOS app.
+
 ## Hermes retrieval reference
 
 The base package reports **mnemonikon v1.1.4 (15 tools)**. Use the installed

@@ -71,6 +71,47 @@ final class Archive {
         }
     }
     private(set) var status: Status?
+    private(set) var inventory: Inventory?
+    private(set) var scanning = false
+    private(set) var scanFailed = false
+    @ObservationIgnored private var scan: Task<Void, Never>?
+
+    private func forgetCounts() {
+        scan?.cancel()
+        inventory = nil
+        scanning = false
+        scanFailed = false
+    }
+
+    func requestCounts(force: Bool = false) {
+        guard let status, status.supports_statistics == true, !scanning else { return }
+        if !force, let inventory, Date().timeIntervalSince1970 - inventory.measured_at < 30 { return }
+        let endpoint = client
+        scanning = true
+        scanFailed = false
+        scan = Task {
+            do {
+                let latest = try await endpoint.inventory(for: status.archive_id)
+                try Task.checkCancellation()
+                inventory = latest
+            } catch {
+                if Task.isCancelled { return }
+                scanFailed = true
+            }
+            scanning = false
+        }
+    }
+
+    var missingLabel: String {
+        if scanFailed { return "Gesprächsabdeckung nicht verfügbar" }
+        if let inventory { return "Ohne E5-Vektor · " + inventory.missing.formatted() }
+        return scanning ? "Gesprächsabdeckung wird ermittelt …" : "Gesprächsabdeckung unbekannt"
+    }
+
+    var queueLabel: String {
+        guard let pending = status?.pending_messages else { return "Automatische Indexierung aus" }
+        return "Neue Zeilen in der Warteschlange · " + pending.formatted()
+    }
     private(set) var updated: Date?
     private(set) var size: Int64?
     private(set) var connectionError: String?
@@ -168,6 +209,7 @@ final class Archive {
 
     func choose(_ name: String) {
         health?.cancel()
+        forgetCounts()
         refreshing = false
         clear()
         profile = name
@@ -192,14 +234,19 @@ final class Archive {
             do {
                 let value = try await endpoint.status()
                 guard !Task.isCancelled else { return }
-                if let old = status, old.archive_id != value.archive_id { clear() }
+                if let old = status, old.archive_id != value.archive_id {
+                    clear()
+                    forgetCounts()
+                }
                 status = value
                 size = endpoint.databaseSize()
                 updated = Date()
                 connectionError = nil
+                if screen == .status || menuInserted { requestCounts(force: true) }
             } catch {
                 guard !Task.isCancelled else { return }
                 status = nil
+                forgetCounts()
                 clear()
                 connectionError = error.localizedDescription
             }

@@ -22,6 +22,7 @@ struct Inventory: Decodable, Sendable {
     let calls, outputs, notices, other, technical_chunks, indexed_chunks: Int
     let sources: [String: SourceCounts]
     let external_bytes: Int64?
+    var missing: Int { conversations - covered }
 }
 
 private struct Scan: Decodable, Sendable {

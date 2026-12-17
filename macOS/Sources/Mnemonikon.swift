@@ -7,6 +7,8 @@ extension Color {
 
 @MainActor
 final class Delegate: NSObject, NSApplicationDelegate {
+    let menu = StatusMenu()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let visibility = AppVisibility.saved(in: .standard)
         if NSApp.activationPolicy() != visibility.policy {
@@ -36,7 +38,7 @@ struct Mnemonikon: App {
 
     var body: some Scene {
         Window("Mnemonikon", id: "archive") {
-            RootView(archive: archive)
+            RootView(archive: archive, menu: delegate.menu)
         }
         .defaultSize(width: 1080, height: 685)
         .commands {
@@ -54,28 +56,6 @@ struct Mnemonikon: App {
         }
         Settings {
             PreferencesView(archive: archive)
-        }
-        MenuBarExtra(isInserted: $archive.menuInserted) {
-            Text("Mnemonikon · \(archive.state)")
-            if let status = archive.status {
-                Text("\(status.profile) · \(status.messages.formatted()) Archivzeilen")
-                if let pending = status.pending_messages {
-                    Text("\(pending.formatted()) ausstehend · \(status.e5_backend?.uppercased() ?? "E5")")
-                }
-            }
-            if let date = archive.updated {
-                Text("Stand " + date.formatted(date: .omitted, time: .standard))
-            }
-            Divider()
-            ShowArchive(archive: archive, title: "Gedächtnis durchsuchen", screen: .search)
-            ShowArchive(archive: archive, title: "Archivstatus anzeigen", screen: .status)
-            Button("Status aktualisieren") { archive.refresh() }.disabled(archive.refreshing)
-            Divider()
-            PreferencesButton()
-            Button("Mnemonikon beenden") { NSApplication.shared.terminate(nil) }
-        } label: {
-            Image(systemName: archive.online ? "square.3.layers.3d" : "exclamationmark.triangle")
-                .accessibilityLabel("Mnemonikon · \(archive.state)")
         }
     }
 }
@@ -108,6 +88,9 @@ struct StateDot: View {
 
 struct RootView: View {
     @Bindable var archive: Archive
+    let menu: StatusMenu
+    @Environment(\.openWindow) private var open
+    @Environment(\.openSettings) private var settings
 
     var body: some View {
         NavigationSplitView {
@@ -183,6 +166,7 @@ struct RootView: View {
         .onAppear {
             archive.refresh()
             archive.startMonitoring()
+            menu.attach(archive, open: open, settings: settings)
         }
         .onDisappear { archive.clear() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

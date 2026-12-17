@@ -3,10 +3,6 @@ import SwiftUI
 struct Overview: View {
     let archive: Archive
     let status: Status
-    @State private var inventory: Inventory?
-    @State private var scanFailed = false
-    @State private var scanning = false
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -33,15 +29,15 @@ struct Overview: View {
                     } ?? "–", tint: .blue)
                     .help("Dateigröße von Datenbank und Schreibprotokoll, ohne ausgelagerte Inhalte")
                 }
-                if let current = inventory, current.archive_id == status.archive_id {
+                if let current = archive.inventory, current.archive_id == status.archive_id {
                     CountsView(data: current, databaseSize: archive.size)
                 }
-                if scanning {
+                if archive.scanning {
                     HStack {
                         ProgressView().controlSize(.small)
                         Text("Gespräche und Werkzeuge werden gezählt …")
                     }.foregroundStyle(.secondary)
-                } else if scanFailed {
+                } else if archive.scanFailed {
                     Text("Statistik konnte nicht aktualisiert werden. Versuche es mit ⌘R erneut.")
                         .foregroundStyle(.secondary)
                 }
@@ -68,20 +64,7 @@ struct Overview: View {
                 Connections(status: status)
             }.padding(30).frame(maxWidth: 890, alignment: .leading)
         }
-        .task(id: archive.updated) {
-            guard status.supports_statistics == true else { return }
-            scanFailed = false
-            scanning = true
-            do {
-                let latest = try await archive.client.inventory(for: status.archive_id)
-                try Task.checkCancellation()
-                inventory = latest
-            } catch {
-                if Task.isCancelled { return }
-                scanFailed = true
-            }
-            scanning = false
-        }
+        .onAppear { archive.requestCounts() }
     }
 }
 
@@ -115,7 +98,7 @@ private struct CountsView: View {
                                     value: "\(count.covered.formatted()) von \(count.messages.formatted())")
                         }
                     }
-                    InfoRow("Ohne E5-Vektor", value: (data.conversations - data.covered).formatted())
+                    InfoRow("Ohne E5-Vektor", value: data.missing.formatted())
                 }.padding(12)
             }
             Text("Gezählt werden freigegebene Textnachrichten ohne Werkzeugaufrufe und erkannte Systemmeldungen. Ein Vektor pro Nachricht genügt für die Abdeckung.")

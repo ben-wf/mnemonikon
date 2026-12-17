@@ -52,6 +52,15 @@ struct ClientTests {
             fatalError("Long request accepted")
         } catch ConnectionProblem.longQuery {}
 
+        var tracking = MenuTracking()
+        precondition(tracking.begin(mouseDown: 1.0))
+        precondition(!tracking.begin(mouseDown: 1.5) && tracking.active)
+        tracking.end(at: 1.501)
+        precondition(!tracking.begin(mouseDown: 1.5) && !tracking.active)
+        precondition(tracking.begin(mouseDown: 1.502))
+        tracking.end(at: 2)
+        precondition(tracking.begin(mouseDown: nil))
+        tracking.end(at: 3)
         let suite = "mnemonikon-tests-" + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -73,6 +82,9 @@ struct ClientTests {
         archive.refresh()
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(archive.online)
+        while archive.scanning { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(archive.inventory?.missing == 4 && archive.missingLabel == "Ohne E5-Vektor · 4")
+        precondition(archive.queueLabel == "Automatische Indexierung aus")
         archive.searchText = "Leuchtturm"
         archive.submit()
         archive.clear()
@@ -90,6 +102,7 @@ struct ClientTests {
         archive.profileChoice = "absent"
         while archive.refreshing { try await Task.sleep(for: .milliseconds(10)) }
         precondition(!archive.online && archive.results == nil && archive.query.isEmpty && archive.page == nil)
+        precondition(archive.inventory == nil && !archive.missingLabel.contains("4"))
         let restored = Archive(home: home, defaults: preferences)
         precondition(restored.profile == "absent" && restored.query.isEmpty)
         restored.profileChoice = "sample"

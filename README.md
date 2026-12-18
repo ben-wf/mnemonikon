@@ -1,5 +1,7 @@
 # Mnemonikon
 
+[Mnemonikon v2.0.0](https://github.com/ben-wf/mnemonikon/releases/tag/v2.0.0) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
+
 Mnemonikon lets **Hermes and Codex remember conversations across apps on one Mac**.
 Ask Codex about a decision made in Hermes, then open the original message to
 check who said it and when. Both apps keep their own live context. Hermes uses
@@ -41,14 +43,15 @@ Repeated copies of a message appear once, and known Hermes process notices
 are skipped. This changes search results only. Existing references, message
 contents and stored vectors stay intact.
 
-If you have a checkout, use it and skip the clone. Otherwise, clone the
-repository with an account that has access. If Python 3.14 has a different
-executable name, substitute its absolute path throughout.
+For a new installation, clone the release tag below. The Hermes installer
+uses the local Git history, which GitHub's source ZIP omits. If you already
+have a checkout, skip the clone and verify your revision. If Python 3.14
+has a different executable name, substitute its absolute path throughout.
 
 ```bash
 mkdir -p "$HOME/GitHub"
 cd "$HOME/GitHub"
-git clone https://github.com/ben-wf/mnemonikon.git mnemonikon
+git clone --branch v2.0.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
 cd mnemonikon
 git rev-parse HEAD
 python3.14 -c 'import sqlite3, sys; print(sys.executable); sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(x)")'
@@ -403,7 +406,7 @@ Check coverage by source in the macOS app.
 
 ## Hermes retrieval reference
 
-The base package reports **mnemonikon v1.1.4 (15 tools)**. Use the installed
+The base package reports **mnemonikon v2.0.0 (15 tools)**. Use the installed
 commit for build identity. The [tool reference](docs/retrieval-tools.md)
 describes the full arguments and optional features.
 

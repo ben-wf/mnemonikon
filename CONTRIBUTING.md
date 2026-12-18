@@ -1,8 +1,26 @@
-# Contributing to hermes-lcm
+# Contributing to Mnemonikon
 
-Thanks for contributing.
+Keep changes scoped, tested, and easy to review.
 
-This project is small, review-driven, and correctness-first. Keep changes scoped, tested, and easy to reason about.
+## Versioning and releases
+
+Use semantic versioning for Mnemonikon. Increment the major version for
+incompatible changes, the minor version for compatible features and the
+patch version for fixes. Use one version across the Hermes plugin, Python
+package, Codex MCP server and Mac app. Increment the Mac build number
+for each release. The dependency contract and socket protocol have their
+own versions.
+
+1. Update `pyproject.toml`, `uv.lock`, `plugin.yaml`, `memory_tools.py`,
+   `macOS/Info.plist` and the runtime identity tests together.
+2. Check installation, migration and rollback guidance. Update the README,
+   operator guide, bug report template and changelog. Write curated notes
+   in `.github/release-notes/vX.Y.Z.md`.
+3. Run release validation and the Mac build and tests. Push the reviewed
+   commit and wait for CI on that exact commit to pass.
+4. Create an annotated `vX.Y.Z` tag at the tested commit and push that tag.
+   The release workflow publishes the curated notes. Verify the remote tag,
+   published release and latest stable version. Never move a published tag.
 
 ## Workflow
 

@@ -17,6 +17,13 @@ jobs:
 
       - name: Validate curated release notes
         run: |
+          python3 - <<'PY'
+          import os, tomllib
+          with open("pyproject.toml", "rb") as source:
+              version = tomllib.load(source)["project"]["version"]
+          if os.environ["GITHUB_REF_NAME"].split("-", 1)[0] != f"v{version}":
+              raise SystemExit("Tag does not match the Mnemonikon package version")
+          PY
           NOTES_FILE=".github/release-notes/${GITHUB_REF_NAME}.md"
           if [ ! -s "$NOTES_FILE" ]; then
             echo "Missing curated release notes: $NOTES_FILE" >&2

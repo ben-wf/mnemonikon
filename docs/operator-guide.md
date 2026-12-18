@@ -10,6 +10,10 @@ This page holds the detailed install, activation, configuration, diagnostics, an
 
 ## Install
 
+For a release checkout, follow the [installation instructions](../README.md#before-you-start).
+When upgrading Ledger, [check the existing embedding profiles](local-qwen.md#check-a-shared-index)
+before switching a shared archive. Mnemonikon v2 removes local E5 inference.
+
 To install the exact commit of a local checkout:
 
 ```bash
@@ -22,7 +26,7 @@ the selected profile. Use just one installation method per profile.
 When replacing another LCM plugin, stop all writers and take a consistent backup
 of the profile database and its external payload directory. Replace
 the previous plugin name in `plugins.enabled` with `mnemonikon`. Carry over any
-plugin-specific settings and update monitoring that checks the plugin name.
+compatible plugin settings and update monitoring that checks the plugin name.
 Keep `context.engine: lcm`, the existing `lcm:` settings, database and payload
 paths. Enable only one LCM implementation in a profile. To roll back, stop
 writers, restore the previous config and plugin, and restore the backup if the
@@ -113,7 +117,7 @@ Typical output:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v1.1.4 (15 tools)
+  ✓ mnemonikon v2.0.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

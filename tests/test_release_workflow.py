@@ -1,9 +1,11 @@
 from pathlib import Path
+import plistlib
+import tomllib
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
-RELEASE_VERSION = "1.1.4"
+RELEASE_VERSION = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]["version"]
 RELEASE_NOTES = REPO_ROOT / ".github" / "release-notes" / f"v{RELEASE_VERSION}.md"
 
 
@@ -39,7 +41,14 @@ def test_release_workflow_marks_rc_tags_as_prereleases_not_latest():
 
 
 def test_release_identity_surfaces_are_synchronized():
-    manifest = (REPO_ROOT / "plugin.yaml").read_text(encoding="utf-8")
+    import yaml
+
+    from hermes_lcm.memory_tools import StdioServer
+
+    manifest = yaml.safe_load((REPO_ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text())
+    bundle = plistlib.loads((REPO_ROOT / "macOS" / "Info.plist").read_bytes())
+    reply = StdioServer(None).reply({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     operator_guide = (REPO_ROOT / "docs" / "operator-guide.md").read_text(
         encoding="utf-8"
@@ -49,7 +58,12 @@ def test_release_identity_surfaces_are_synchronized():
         REPO_ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml"
     ).read_text(encoding="utf-8")
 
-    assert f"version: {RELEASE_VERSION}" in manifest
+    assert manifest["version"] == RELEASE_VERSION
+    assert [p["version"] for p in lock["package"] if p["name"] == "mnemonikon"] == [RELEASE_VERSION]
+    assert bundle["CFBundleShortVersionString"] == RELEASE_VERSION
+    assert reply["result"]["serverInfo"]["version"] == RELEASE_VERSION
+    assert f"releases/tag/v{RELEASE_VERSION}" in readme
+    assert f"git clone --branch v{RELEASE_VERSION} " in readme
     assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in readme
     assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in operator_guide
     assert f"## v{RELEASE_VERSION} - " in changelog
@@ -105,10 +119,11 @@ def test_preanswer_guide_discloses_inherited_embedding_provider_behavior():
     assert "Pre-answer evidence alone remains provider-free." not in operator_guide
 
 
-def test_inherited_release_notes_identify_the_fork_and_archive():
+def test_release_notes_identify_mnemonikon_and_its_ledger_origin():
     notes = RELEASE_NOTES.read_text(encoding="utf-8")
 
-    assert notes.startswith(f"# hermes-lcm-ledger v{RELEASE_VERSION}\n")
+    assert notes.startswith(f"# Mnemonikon v{RELEASE_VERSION}\n")
+    assert f"/blob/v{RELEASE_VERSION}/README.md" in notes
     assert "#589" in notes
     assert "lcm.db" in notes
     assert "Stephen Schoettler" in notes

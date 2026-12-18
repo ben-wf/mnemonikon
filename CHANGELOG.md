@@ -1,6 +1,13 @@
 # Changelog
 
-LCM Ledger is Benjamin Wittorf’s fork of Hermes-LCM by Stephen Schoettler and contributors. Hermes-LCM supplied the lossless archive, summary tree and retrieval tools. The stable releases below describe what Ledger changed. [Upstream project](https://github.com/stephenschoettler/hermes-lcm) · [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
+Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
+
+## v2.0.0 - 2026-12-18
+
+- Share a local archive between Hermes and Codex. Search and fetch originals via MCP, recall relevant quotes on eligible turns and import selected Codex history.
+- Recover missed turns after outages and optionally propagate confirmed deletions. The Mac app groups related results and shows source references and indexing progress.
+- Run Qwen3 Embedding locally on Apple silicon. Full-text search remains available without a model.
+- **Breaking changes** — the Hermes plugin ID is now `mnemonikon`. Local E5 inference and the `--e5-home` service option have been removed. [Check the archive and migrate the index](docs/ledger-migration.md) before switching a shared installation.
 
 ## v1.1.4 - 2026-12-09
 

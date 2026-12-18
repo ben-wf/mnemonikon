@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -19,7 +20,9 @@ import time
 import uuid
 
 from .codex_history import AppServer, HistoryError, _identifier, backfill, inventory, messages, publish, turns
-from .local_client import LocalClient, MAX_BYTES, ServiceError, pending_db
+from .local_client import (
+    MAX_BYTES, PROMPT_TIMEOUT_S, LocalClient, ServiceError, pending_db, timeout_seconds,
+)
 from .shared_context import recall_context
 
 
@@ -175,7 +178,7 @@ def _audit_loop(client, projects, executable, interval):
         time.sleep(delay)
 
 
-def render(client, projects, executable, *, agent, interval=0):
+def render(client, projects, executable, *, agent, interval=0, prompt_timeout=None):
     package = Path(__file__).resolve().parent
     if package.name != "mnemonikon":
         raise ServiceError("checkout_must_be_named_mnemonikon")
@@ -202,20 +205,31 @@ def render(client, projects, executable, *, agent, interval=0):
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 15,
         })
     command = f"cd {shlex.quote(str(package.parent))} && exec {shlex.join(args)}"
-    handler = {"type": "command", "command": command, "timeout": 5}
-    return json.dumps({"hooks": {k: [{"hooks": [handler]}] for k in ("UserPromptSubmit", "Stop")}},
-                      indent=2).encode() + b"\n"
+    stop = {"type": "command", "command": command, "timeout": 5}
+    submit = dict(stop)
+    if prompt_timeout is not None:
+        submit["command"] += " " + shlex.join(["--prompt-timeout", str(prompt_timeout)])
+    # Leave room for interpreter startup and writing the response.
+    seconds = PROMPT_TIMEOUT_S if prompt_timeout is None else prompt_timeout
+    submit["timeout"] = max(5, math.ceil(seconds) + 1)
+    hooks = {"UserPromptSubmit": [{"hooks": [submit]}], "Stop": [{"hooks": [stop]}]}
+    return json.dumps({"hooks": hooks}, indent=2).encode() + b"\n"
 
 
 def run(args):
     projects = {str(Path(p).expanduser().absolute()) for p in args.project or ()}
-    client = LocalClient(args.home, args.profile, timeout=1.5 if args.command == "hook" else 15)
+    prompt_timeout = args.prompt_timeout
     if args.command == "hook":
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
-        return hook(client, projects, json.loads(data)) if len(data) <= MAX_BYTES else {}
+        if len(data) > MAX_BYTES:
+            return {}
+        event = json.loads(data)
+        timeout = prompt_timeout or PROMPT_TIMEOUT_S
+        return hook(LocalClient(args.home, args.profile, timeout=timeout), projects, event)
+    client = LocalClient(args.home, args.profile)
     if args.command in {"hooks", "watch-agent"}:
         sys.stdout.buffer.write(render(client, projects, args.codex, agent=args.command == "watch-agent",
-                                       interval=getattr(args, "reconcile_every", 0)))
+                                       interval=getattr(args, "reconcile_every", 0), prompt_timeout=prompt_timeout))
         return
     if args.command == "drain":
         return drain(client, projects, args.codex, retry=True)
@@ -250,6 +264,8 @@ def main():
     parser.add_argument("--home", default="~/.mnemonikon")
     parser.add_argument("--profile", default="default")
     parser.add_argument("--codex", default="codex")
+    parser.add_argument("--prompt-timeout", type=timeout_seconds, metavar="SECONDS",
+                        help=f"automatic recall socket timeout for hook/hooks (default {PROMPT_TIMEOUT_S:g}s)")
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--project", action="append", help="exact thread working directory, repeatable")
     scope.add_argument("--all-projects", action="store_true")
@@ -258,6 +274,8 @@ def main():
     parser.add_argument("--reconcile-every", type=int, default=0, metavar="SECONDS",
                         help="watch: check all eligible active and archived threads periodically")
     args = parser.parse_args()
+    if args.prompt_timeout is not None and args.command not in ("hook", "hooks"):
+        parser.error("--prompt-timeout requires hook or hooks")
     if args.reconcile_every and (args.command not in ("watch", "watch-agent") or args.reconcile_every < 60):
         parser.error("--reconcile-every requires watch or watch-agent and at least 60 seconds")
     if args.apply and args.command != "backfill":

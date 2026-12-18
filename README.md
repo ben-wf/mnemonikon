@@ -183,6 +183,28 @@ dependent data and block replay. Copies in backups and independent quotes
 can survive. Read the [deletion rules](docs/local-adapters.md#local-deletion-tracking)
 before enabling either worker.
 
+## Shared memory timeouts
+
+**Existing installations can keep the standard host settings.** Update both
+the installed Hermes plugin and the Mnemonikon code used by Codex. The two
+copies may live in different directories. Older versions used a 1.5-second
+socket timeout for both prompt adapters and the shared Hermes tools.
+
+| Request | Hermes | Codex |
+|---|---:|---:|
+| Automatic recall before a response | 4 s | 4 s |
+| Explicit `mnemonikon_search` and `mnemonikon_fetch` | 15 s | 15 s |
+
+The limits apply to waits on the local service socket. A slow automatic
+lookup can delay a response. On timeout, the turn continues without the
+shared quotes. An explicit tool can return `service_unavailable`. Neither
+timeout deletes messages or changes native context compression.
+
+The standard Codex `UserPromptSubmit` hook already allows 5 seconds for
+the command. Keep that entry when upgrading. If you have shorter host
+limits or want longer searches, see [timeout settings and upgrade checks](docs/local-adapters.md#shared-memory-timeouts)
+for both hosts, including the distinction between hook and MCP timeouts.
+
 ## Connect Hermes to the service
 
 Merge these keys into the active Hermes `config.yaml`, normally
@@ -199,6 +221,9 @@ plugins:
           full_profile: true
           share_cli: true
           share_desktop: true
+          # Optional socket timeouts in seconds
+          # prompt_timeout_s: 4
+          # tool_timeout_s: 15
           # desktop_sync_after: 0
 ```
 
@@ -233,6 +258,11 @@ command = "/opt/homebrew/bin/python3.14"
 args = ["-BS", "-m", "mnemonikon.memory_tools", "--profile", "personal", "--full-profile"]
 cwd = "/Users/example/GitHub"
 ```
+
+The optional `--tool-timeout` argument changes the Mnemonikon client's
+15-second limit. Codex also has its own `tool_timeout_sec` setting. See
+[timeout settings](docs/local-adapters.md#shared-memory-timeouts) before
+changing either one.
 
 Open a new Codex session and check `/mcp`. You should see
 `mnemonikon_search` and `mnemonikon_fetch`. This grants access to the
@@ -270,6 +300,10 @@ Print the proposed [Codex hooks](https://developers.openai.com/codex/hooks/).
 cd "$HOME/GitHub"
 python3.14 -BS -m mnemonikon.codex_adapter hooks --profile personal --all-projects
 ```
+
+For a custom automatic recall timeout, add `--prompt-timeout 6` to the
+generator command above. It adjusts the outer limit for `UserPromptSubmit`
+to 7 seconds and leaves `Stop` at 5 seconds.
 
 Merge the `UserPromptSubmit` and `Stop` arrays under `hooks` into
 `~/.codex/hooks.json` or the corresponding file in `CODEX_HOME`. Preserve

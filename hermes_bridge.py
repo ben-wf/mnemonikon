@@ -9,11 +9,22 @@ from pathlib import Path
 import threading
 import time
 
-from .local_client import LocalClient, ServiceError, pending_db
+from .local_client import (
+    PROMPT_TIMEOUT_S, TOOL_TIMEOUT_S, LocalClient, ServiceError, pending_db, timeout_seconds,
+)
 from .shared_context import MARKER, recall_context
 from .memory_tools import TOOLS, call_tool
 
 logger = logging.getLogger(__name__)
+
+
+def _timeout(config, name, default):
+    try:
+        return timeout_seconds(config.get(name, default))
+    except ValueError:
+        # A mistyped optional delay must not interrupt verified turn delivery.
+        logger.warning("Invalid Mnemonikon %s, using %g seconds", name, default)
+        return default
 
 
 def configured_bridge(ctx, engine):
@@ -38,12 +49,19 @@ def configured_bridge(ctx, engine):
         if (not isinstance(projects, list) or bool(projects) == full
                 or not all(isinstance(p, str) and Path(p).is_absolute() for p in projects)):
             raise ValueError()
-        client = LocalClient(config.get("home", "~/.mnemonikon"), config["profile"], timeout=1.5)
+        home, profile = config.get("home", "~/.mnemonikon"), config["profile"]
+        # The receipt worker shares the delivery client. Never change its
+        # timeout while a prompt or an explicit tool call is in progress.
+        client = LocalClient(home, profile, timeout=1.5)
+        prompt = _timeout(config, "prompt_timeout_s", PROMPT_TIMEOUT_S)
+        tool = _timeout(config, "tool_timeout_s", TOOL_TIMEOUT_S)
         if (getattr(engine._store, "unified", False)
                 and engine._store.db_path != client.home / "profiles" / config["profile"] / "lcm.db"):
             raise ValueError("unexpected sharing profile")
         bridge = HermesBridge(client, set(projects), engine._store, cli=cli, desktop=desktop,
-                              owners=owners, full=full)
+                              owners=owners, full=full,
+                              prompt_client=LocalClient(home, profile, timeout=prompt),
+                              tool_client=LocalClient(home, profile, timeout=tool))
         after = config.get("desktop_sync_after")
         if desktop and full and type(after) is int and 0 <= after < 2**63:
             bridge.desktop_sync_after = after
@@ -123,8 +141,11 @@ def _identity(row):
 class HermesBridge:
     """One bridge per plugin registration. Clones must share the original store."""
 
-    def __init__(self, client, projects, store, *, cli=True, desktop=False, owners=None, full=False):
+    def __init__(self, client, projects, store, *, cli=True, desktop=False, owners=None, full=False,
+                 prompt_client=None, tool_client=None):
         self.client = client
+        self.prompt_client = prompt_client if prompt_client is not None else client
+        self.tool_client = tool_client if tool_client is not None else client
         self.projects = projects
         self.store = store
         self.cli = cli
@@ -168,7 +189,7 @@ class HermesBridge:
                 active = any(session == engine.bound_session_id and info[2] == id(engine)
                              for (session, _), info in self.started.items())
             if self.full and active and self._allowed(engine) and name in TOOLS:
-                return json.dumps(call_tool(self.client, name, args), ensure_ascii=False)
+                return json.dumps(call_tool(self.tool_client, name, args), ensure_ascii=False)
         except Exception:
             pass
         return json.dumps({"error": "shared_history_unavailable"})
@@ -186,7 +207,7 @@ class HermesBridge:
                 if len(self.started) >= 128:
                     self.started.pop(next(iter(self.started)))
                 self.started[key] = (_digest(question), tail[0]["store_id"] if tail else 0, id(engine))
-            context = recall_context(self.client, self.projects, question)
+            context = recall_context(self.prompt_client, self.projects, question)
             if context:
                 return dict(baseline, context="\n\n".join(filter(None, (baseline.get("context"), context))))
         except Exception:

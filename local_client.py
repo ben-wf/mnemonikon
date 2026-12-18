@@ -10,12 +10,28 @@ import re
 import socket
 import sqlite3
 import stat
+import threading
 
 from .sqlite_util import _prepare_private_sqlite_file
 
 
 MAX_BYTES = 1024 * 1024
 VERSION = 1
+PROMPT_TIMEOUT_S = 4.0
+TOOL_TIMEOUT_S = 15.0
+
+
+def timeout_seconds(value) -> float:
+    """Parse a finite socket timeout from a CLI argument or plugin setting."""
+    if isinstance(value, bool):
+        raise ValueError("invalid timeout")
+    try:
+        seconds = float(value)
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError("invalid timeout") from None
+    if not 0 < seconds <= threading.TIMEOUT_MAX:
+        raise ValueError("invalid timeout")
+    return seconds
 
 
 class ServiceError(RuntimeError):

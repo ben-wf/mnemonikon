@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 
-from .local_client import LocalClient, MAX_BYTES, ServiceError
+from .local_client import LocalClient, MAX_BYTES, ServiceError, TOOL_TIMEOUT_S, timeout_seconds
 
 
 TOOLS = {
@@ -124,8 +124,11 @@ def main():
     parser.add_argument("--profile", required=True)
     parser.add_argument("--full-profile", action="store_true", required=True,
                         help="allow this client to query every message in the profile")
+    parser.add_argument("--tool-timeout", type=timeout_seconds, default=TOOL_TIMEOUT_S, metavar="SECONDS",
+                        help="shared search and fetch socket timeout (default %(default)gs)")
     args = parser.parse_args()
-    StdioServer(LocalClient(args.home, args.profile)).serve(sys.stdin.buffer, sys.stdout)
+    client = LocalClient(args.home, args.profile, timeout=args.tool_timeout)
+    StdioServer(client).serve(sys.stdin.buffer, sys.stdout)
 
 
 if __name__ == "__main__":

@@ -316,3 +316,42 @@ def test_moved_thread_keeps_original_project_only_in_full_audit(client, monkeypa
         assert all(archive.fetch(ref=r)["origin"]["project"] == PROJECT for r in refs)
         server.history[THREAD][0] = turn(text="edited")
         assert adapter.audit(client, set(), "mock", {}, 0)["item_conflict"] == 2
+
+
+def test_prompt_timeout_only_changes_submit_handler(client, monkeypatch):
+    monkeypatch.setattr(adapter, "__file__", "/tmp/mnemonikon/codex_adapter.py")
+
+    def handlers(seconds):
+        config = json.loads(adapter.render(client, set(), sys.executable, agent=False, prompt_timeout=seconds))
+        return {name: entries[0]["hooks"][0] for name, entries in config["hooks"].items()}
+
+    default = handlers(None)
+    custom = handlers(6.5)
+    assert default["UserPromptSubmit"] == default["Stop"] == custom["Stop"]
+    assert default["Stop"]["timeout"] == 5
+    assert "--prompt-timeout" not in default["Stop"]["command"]
+    submit = custom["UserPromptSubmit"]
+    assert submit["timeout"] == 8
+    assert shlex.split(submit["command"])[-2:] == ["--prompt-timeout", "6.5"]
+
+
+@pytest.mark.parametrize("extra,expected", [([], 4), (["--prompt-timeout", "6.5"], 6.5)])
+def test_prompt_hook_uses_configured_timeout(monkeypatch, extra, expected):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    seen = []
+    event = dict(EVENT, hook_event_name="UserPromptSubmit", prompt="Nordlicht")
+    monkeypatch.setattr(sys, "argv", ["adapter", "hook", "--all-projects", *extra])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=BytesIO(json.dumps(event).encode())))
+    monkeypatch.setattr(adapter, "recall_context", lambda client, *a, **k: seen.append(client.timeout))
+    adapter.main()
+    assert seen == [expected]
+
+
+@pytest.mark.parametrize("command,seconds", [("hooks", "nan"), ("hook", "0"), ("hooks", "inf"), ("watch", "8")])
+def test_bad_prompt_timeout_is_rejected(monkeypatch, command, seconds):
+    monkeypatch.setattr(sys, "argv", ["adapter", command, "--all-projects", "--prompt-timeout", seconds])
+    with pytest.raises(SystemExit) as exc:
+        adapter.main()
+    assert exc.value.code == 2

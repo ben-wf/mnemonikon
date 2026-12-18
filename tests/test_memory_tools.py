@@ -78,7 +78,8 @@ def test_gateway_requires_bound_owner_and_rechecks_after_switch(tmp_path, monkey
                                  current_session_stateless=False, current_session_ignored=False)
         bridge = configured_bridge(ctx, engine)
         event = dict(session_id="s1", turn_id="t1", platform="telegram", user_message="Nordlicht")
-        monkeypatch.setattr(bridge.client, "request", lambda *a, **k: {"hits": []})
+        for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+            monkeypatch.setattr(client, "request", lambda *a, **k: {"hits": []})
 
         def allowed():
             return "hits" in json.loads(bridge.tool(engine, "mnemonikon_search", {"query": "Nordlicht"}))
@@ -154,3 +155,15 @@ def test_query_returns_verified_short_reply_from_exact_turn(tmp_path, source):
         assert "Morgenwind" in context and "irrelevant" not in context
         hit["reply"]["origin"]["thread_id"] = "another"
         assert "Morgenwind" not in recall_context(client, set(), "Sandbank", codex_thread="another")
+
+
+@pytest.mark.parametrize("extra,expected", [([], 15), (["--tool-timeout", "22.5"], 22.5)])
+def test_mcp_tool_timeout(monkeypatch, extra, expected):
+    from hermes_lcm import memory_tools
+
+    seen = []
+    monkeypatch.setattr(sys, "argv", ["memory_tools", "--profile", "demo", "--full-profile", *extra])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=BytesIO()))
+    monkeypatch.setattr(StdioServer, "serve", lambda self, *a: seen.append(self.client.timeout))
+    memory_tools.main()
+    assert seen == [expected]

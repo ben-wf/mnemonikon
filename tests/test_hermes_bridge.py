@@ -46,7 +46,8 @@ def test_disabled_and_invalid_config():
                                      dict(platform="telegram")])
 def test_unapproved_prevents_both_directions(exchange, monkeypatch, changes):
     engine, bridge, payload = exchange
-    monkeypatch.setattr(bridge.client, "request", lambda *a, **k: pytest.fail("unexpected request"))
+    for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+        monkeypatch.setattr(client, "request", lambda *a, **k: pytest.fail("unexpected request"))
     baseline = {"context": "policy"}
     assert bridge.before(engine, dict(payload, **changes), baseline) == baseline
     append(engine, payload)
@@ -72,7 +73,8 @@ def test_offline_then_recover_and_no_duplicate_post(exchange, monkeypatch):
         return dict(hits=[dict(ref="mn1:fake", offset=0, content="Sandbank recalled",
                                origin=dict(source="codex", thread_id="one", role="user", project="/tmp/work"))])
 
-    monkeypatch.setattr(bridge.client, "request", request)
+    for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+        monkeypatch.setattr(client, "request", request)
     payload.update(turn_id="again")
     context = bridge.before(engine, payload, {"context": "policy"})["context"]
     assert context.startswith("policy") and "Sandbank recalled" in context
@@ -90,7 +92,8 @@ def test_unverified_rows_never_sent(exchange, monkeypatch):
     engine, bridge, payload = exchange
     append(engine, payload)
     sent = []
-    monkeypatch.setattr(bridge.client, "request", lambda method, **k: sent.append(k) if method == "ingest" else {"hits": []})
+    monkeypatch.setattr(bridge.client, "request", lambda method, **k: sent.append(k))
+    monkeypatch.setattr(bridge.prompt_client, "request", lambda *a, **k: {"hits": []})
     bridge.before(engine, payload, {})
     bridge.after(engine, payload)
     assert not sent
@@ -118,7 +121,8 @@ def test_permanent_conflict_does_not_block_next_row(exchange, monkeypatch):
             raise ServiceError("item_conflict")
         delivered.append(params["role"])
 
-    monkeypatch.setattr(bridge.client, "request", request)
+    for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+        monkeypatch.setattr(client, "request", request)
     bridge.before(engine, payload, {})
     append(engine, payload)
     bridge.after(engine, payload)
@@ -146,7 +150,8 @@ def test_desktop_requires_opt_in_and_native_context_on_every_operation(exchange,
             return {"hits": []}
         sent.append(params["role"])
 
-    monkeypatch.setattr(bridge.client, "request", request)
+    for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+        monkeypatch.setattr(client, "request", request)
     bridge.before(engine, payload, {})
     assert not bridge.started
     local[0] = True
@@ -243,3 +248,37 @@ def test_background_email_rechecks_current_allowlist(exchange, monkeypatch):
         assert db.execute("SELECT blocked FROM pending").fetchall() == [("owner_unverified",)] * 2
         approvals = repr(db.execute("SELECT * FROM approved").fetchall())
         assert "Sandbank" not in approvals and "example.org" not in approvals
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({}, (4, 15)),
+    ({"prompt_timeout_s": 6.5, "tool_timeout_s": 23}, (6.5, 23)),
+    ({"prompt_timeout_s": True, "tool_timeout_s": -1}, (4, 15)),
+    ({"prompt_timeout_s": "nan", "tool_timeout_s": 21}, (4, 21)),
+])
+def test_timeout_budgets_are_independent(exchange, monkeypatch, overrides, expected):
+    import json
+    from hermes_lcm.local_client import LocalClient
+
+    engine, old, payload = exchange
+    config = dict(share_cli=True, full_profile=True, profile="demo", home=str(old.client.home), **overrides)
+    bridge = configured_bridge(SimpleNamespace(get_config=lambda *a: config), engine)
+    calls = []
+
+    def request(self, method, **params):
+        calls.append((method, self.timeout, self.path))
+        if method == "fetch":
+            return dict(offset=0, content="Sandbank", total_chars=8)
+        return {"hits": []} if method == "recall" else {"inserted": True}
+
+    monkeypatch.setattr(LocalClient, "request", request)
+    bridge.before(engine, payload, {})
+    assert "hits" in json.loads(bridge.tool(engine, "mnemonikon_search", {"query": "Sandbank"}))
+    assert "content" in json.loads(bridge.tool(engine, "mnemonikon_fetch", {"ref": "sample"}))
+    append(engine, payload)
+    bridge.after(engine, payload)
+    assert [(method, value) for method, value, _ in calls] == [
+        ("recall", expected[0]), ("recall", expected[1]), ("fetch", expected[1]),
+        ("ingest", 1.5), ("ingest", 1.5),
+    ]
+    assert {path for _, _, path in calls} == {old.client.path}

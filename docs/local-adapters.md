@@ -84,6 +84,102 @@ python3 -BS -m mnemonikon.service status --profile demo
   The service indexes full text immediately. E5 requires a configured worker
   and can lag behind ingestion.
 
+## Shared memory timeouts
+
+Mnemonikon gives automatic recall a shorter wait than an explicit user
+request. The service currently handles requests in sequence, so a client
+can also spend time waiting for another operation. A socket timeout applies
+to a blocking operation. It does not cancel work already running in the
+service or guarantee a deadline for the entire turn.
+
+| Operation | Default seconds | Hermes plugin setting | Codex adapter option |
+|---|---:|---|---|
+| Automatic shared quotes | 4 | `prompt_timeout_s` | `codex_adapter hooks --prompt-timeout` |
+| Shared search and fetch | 15 | `tool_timeout_s` | `memory_tools --tool-timeout` |
+
+Both settings accept positive, finite seconds, including fractions. Invalid
+Hermes timeout values produce a warning and revert individually to the default.
+Invalid command-line values are rejected. Scope checks still apply. The
+Hermes delivery client retains its 1.5-second timeout. The Codex `Stop`
+hook queues identifiers locally. These settings do not control the Hermes
+LCM engine, the embedding worker, the macOS app or indexing.
+
+### Upgrading without changing configuration
+
+1. Update the installed Hermes plugin and the code at the working directory
+   used by the Codex hooks and MCP server. Check both paths if Codex runs
+   from a separate runtime copy. Updating a source checkout alone may leave
+   the live adapters unchanged.
+2. Keep the existing hook commands if they use the defaults and allow at
+   least 5 seconds. There is no need to change the standard Codex MCP server
+   timeout or the normal Hermes callback limit. No reindexing is needed.
+3. Restart a running Hermes gateway after ongoing turns complete, reopen
+   Hermes Desktop and start a fresh CLI session for the clients you use.
+   Codex starts a new command for each prompt hook. If you changed the MCP
+   server arguments, start a new Codex session and check `/mcp`.
+
+### Optional Hermes overrides
+
+In the active profile's `config.yaml`, merge the two values under the
+existing sharing settings. Keep the profile, allowed platforms and project
+scope. This example allows 6 seconds for automatic recall and 20 seconds
+for each explicit search or fetch.
+
+```yaml
+plugins:
+  entries:
+    mnemonikon:
+      settings:
+        mnemonikon:
+          prompt_timeout_s: 6
+          tool_timeout_s: 20
+```
+
+If your Hermes version enforces `plugins.hook_callback_timeout`, allow
+enough time for the whole pre-LLM callback, including native context work.
+This host setting affects other plugins too. Check it only if you have a
+shorter custom limit. The plugin's native `recall_query_timeout_s` and
+`embedding_query_timeout_s` settings do not set the shared socket timeouts.
+
+### Optional Codex overrides
+
+For automatic recall, run the generator from the checkout parent. Use your
+existing profile, home and scope. This example is for a full profile. Keep
+each existing `--project` in a restricted setup in place of `--all-projects`.
+
+```sh
+python3.14 -BS -m mnemonikon.codex_adapter hooks --profile personal --all-projects --prompt-timeout 6
+```
+
+Merge only the matching Mnemonikon `UserPromptSubmit` entry in
+`$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`). Preserve the
+other hooks and review changes in `/hooks`. The generator adds the option
+to the command and sets the [Codex hook timeout](https://learn.chatgpt.com/docs/hooks)
+to at least 5 seconds and at least one full second above the requested
+socket timeout, rounded up. For 6 seconds the generated limit is 7. A
+shorter outer limit can terminate the command before it returns.
+
+For explicit tools, append `"--tool-timeout", "20"` to the existing
+`args` list under `[mcp_servers.Mnemonikon]` in `~/.codex/config.toml` or
+the equivalent file in `CODEX_HOME`. Preserve the existing Python flags,
+paths and profile. Codex's [MCP tool timeout](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+defaults to 60 seconds. If you have set a lower value, give the tool
+enough time to return. For example, use `tool_timeout_sec = 25` in this
+server's table for a 20-second socket timeout. `startup_timeout_sec`
+only covers server startup. A full-profile server gives access to the
+whole archive. Do not add one just to adjust a project-scoped hook.
+
+### Checking a slow lookup
+
+Verify the service profile and status, then try `mnemonikon_search` with
+a distinctive term and verify the source with `mnemonikon_fetch`. If
+explicit search succeeds but an automatic quote is missing, check hook
+trust, project and speaker eligibility, and shared-word filtering before
+raising any limit. A timed-out prompt proceeds without the additional
+quotes. A timed-out explicit request can report `service_unavailable`.
+Retry after the service is responsive. A timeout alone does not establish
+that the archive lacks a matching conversation.
+
 ## New Codex turns
 
 Print a candidate configuration for [Codex hooks](https://learn.chatgpt.com/docs/hooks)

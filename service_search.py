@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 import math
+import re
 import secrets
 import sqlite3
 import time
@@ -16,6 +17,49 @@ from .unified import scope
 
 # Bound the memory used by a search even on unusually large profiles.
 MAX_ROWS = 100_000
+
+
+# The app's explicit one-word search is exploratory. The automatic and
+# shared recall paths retain the conservative single-word score floor.
+_TOPIC_MIN = 0.40
+_TOPIC_UNASSISTED = 0.65
+_TOPIC_ENVELOPES = (
+    "[context compaction — reference only]",
+    "[system note: the previous turn was interrupted",
+)
+
+
+def _topic_offset(pattern, text, start, end, score):
+    """Use only the scored span for corroboration and preview placement."""
+    # Give the trailing boundary check one character beyond the span.
+    match = pattern.search(text, start, end + 1)
+    if match and match.end() <= end:
+        return max(start, match.start() - 120)
+    if score < _TOPIC_UNASSISTED:
+        return None
+    if score < 0.75:
+        # Short acknowledgements and routing wrappers can look surprisingly
+        # similar to isolated nouns. Keep the original guard for these.
+        if (text.lstrip().startswith("[OUT-OF-BAND USER MESSAGE")
+                or len(text[start:end].split(None, 3)) < 4):
+            return None
+    return start
+
+
+def _topic_hits(scoped, distinct, spans, fingerprints):
+    """Apply the local contrast cutoff before limiting weaker suggestions."""
+    minimum = passage_cutoff(distinct, _TOPIC_MIN)
+    weak = set()
+    for key, score, _ in scoped:
+        if score < minimum:
+            break
+        row, start = spans[key]
+        if score < _TOPIC_UNASSISTED:
+            mark = fingerprints[row]
+            if mark not in weak and len(weak) >= 3:
+                continue
+            weak.add(mark)
+        yield row, start
 
 
 class DesktopSearch:
@@ -61,7 +105,7 @@ class DesktopSearch:
                 args.append(value)
         return " AND ".join(clauses), args
 
-    def _vectors(self, db, query, where, args):
+    def _vectors(self, db, query, where, args, *, explicit=False):
         from .embedding_provider import resolve_provider
         from .tools import _lcm_grep_embed_query
         from .vector_store import _load_numpy
@@ -73,6 +117,10 @@ class DesktopSearch:
             return [], False
         if not config.embeddings_enabled or provider != "local-qwen":
             return [], True
+        topic = None
+        if explicit and re.fullmatch(r"[^\W\d_]{2,}", query):
+            topic = re.compile(r"(?<![^\W_])" + re.escape(query) + r"(?![^\W_])", re.IGNORECASE)
+            floor = _TOPIC_MIN
         profile = db.execute("""SELECT * FROM lcm_embedding_profile
             WHERE task='chunk' AND active=1 AND archived_at IS NULL
             ORDER BY registered_at DESC,identity_hash DESC LIMIT 1""").fetchone()
@@ -107,33 +155,53 @@ class DesktopSearch:
         fingerprints = {}
         seen = set()
         spans = {}
-        for pos in range(0, len(ranked), 256):
-            batch = [hit for hit in ranked[pos:pos+256] if hit[1] >= minimum]
+        batch_size = 48 if topic else 256
+        for pos in range(0, len(ranked), batch_size):
+            batch = [hit for hit in ranked[pos:pos+batch_size] if hit[1] >= minimum]
             if not batch:
                 break
             placeholders = ",".join("?" for _ in batch)
-            spans.update((key, (row, start)) for key, row, start in db.execute(f"""
-                SELECT c.chunk_id,c.store_id,c.char_start FROM lcm_chunk_meta c
+            ends = {}
+            for key, row, start, end in db.execute(f"""
+                SELECT c.chunk_id,c.store_id,c.char_start,c.char_end FROM lcm_chunk_meta c
                 JOIN messages m ON m.store_id=c.store_id
                 LEFT JOIN mnemonikon_items i ON i.store_id=m.store_id
                 WHERE c.chunk_id IN ({placeholders}) AND c.identity_hash=?
-                  AND c.archived=0 AND {where}""", [*(hit[0] for hit in batch), identity, *args]))
+                  AND c.archived=0 AND {where}""", [*(hit[0] for hit in batch), identity, *args]):
+                spans[key] = (row, start)
+                ends[key] = end
+            texts = {}
             for hit in batch:
                 if hit[0] not in spans:
                     continue
-                row = spans[hit[0]][0]
-                if row not in fingerprints:
+                key, score, _ = hit
+                row, start = spans[key]
+                if row not in fingerprints or (topic and row not in texts):
                     text = db.execute("SELECT content FROM messages WHERE store_id=?", (row,)).fetchone()[0]
+                    if topic and text and text.lstrip()[:80].lower().startswith(_TOPIC_ENVELOPES):
+                        text = None
                     fingerprints[row] = fingerprint(text) if text and not is_notice(text) else None
+                    if topic:
+                        texts[row] = text
                 mark = fingerprints[row]
                 if not mark:
                     continue
                 if mark not in seen:
                     seen.add(mark)
                     distinct.append(hit)
+                # Every admitted passage participates in the reference rank.
+                # A weak vector also needs support in this exact chunk, never
+                # in another part of the message or a different conversation.
+                if topic:
+                    offset = _topic_offset(topic, texts[row], start, ends[key], score)
+                    if offset is None:
+                        continue
+                    spans[key] = (row, offset)
                 scoped.append(hit)
             if len(distinct) >= 30:
                 minimum = passage_cutoff(distinct, floor, provider)
+        if topic:
+            return list(_topic_hits(scoped, distinct, spans, fingerprints)), False
         # Count identical messages once for the cutoff but keep every source reference.
         accepted = relevant_passages(distinct, query, provider)
         allowed = {fingerprints[spans[key][0]] for key, *_ in accepted}
@@ -158,7 +226,9 @@ class DesktopSearch:
             if mode == "semantic" or (mode == "auto" and safe and not (
                     query.startswith('"') and query.endswith('"'))):
                 try:
-                    spans, degraded = self._vectors(db, query.strip('"') if mode == "semantic" else query, where, args)
+                    spans, degraded = self._vectors(
+                        db, query.strip('"') if mode == "semantic" else query,
+                        where, args, explicit=mode == "semantic")
                     for key, start in spans:
                         ranked.setdefault(key, start)
                 except Exception:

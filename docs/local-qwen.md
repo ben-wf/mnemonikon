@@ -119,7 +119,7 @@ conversation embedding. The migration keeps originals and their references.
 Shared automatic search lists full-text results first. Qwen uses its own
 minimum cosine scores. It counts distinct complete message texts within
 the selected scope to estimate a local cutoff before grouping copies.
-The minimum cosine is 0.75 for one word and 0.55 for longer queries.
+In automatic search the minimum cosine is 0.75 for one word and 0.55 for longer queries.
 Passages must be within 0.12 of the best match. With 30 distinct texts,
 the cutoff also uses the score at rank 30 plus 0.02, capped at 0.94.
 If the best match scores below 0.60, at most three distinct semantic
@@ -131,3 +131,13 @@ and a candidate must match at least two concepts and at least half the groups.
 A BM25 score orders those candidates. Quoted phrases stay literal. This
 guard applies to keyword suggestions only. A high semantic score can still
 be wrong, so verify important claims against the returned original.
+
+The Mac app's explicit **Semantisch** mode treats a single word of at least
+two letters as a topic. It ranks by vector similarity and keeps the local
+cutoff above. A score of 0.40 to below 0.65 also requires the whole word
+in the scored passage, ignoring case. At most three distinct messages in
+this range are shown, with all matching references. Starting at 0.65,
+related passages can qualify without the word. Very short passages (under
+four words) and out-of-band message wrappers still need 0.75 without a
+word match. No full-text results are appended. Multi-word queries and
+shared recall retain their existing thresholds.

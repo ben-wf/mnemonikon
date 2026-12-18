@@ -173,3 +173,68 @@ def test_local_qwen_known_answers(tmp_path, monkeypatch):
             result = search.search(query=question, mode="semantic")
             assert not result["degraded"]
             assert not result["hits"]
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_explicit_topic_search_requires_evidence_in_the_scored_span(tmp_path, monkeypatch, cached):
+    pytest.importorskip("numpy")
+    model = LocalQwenProvider.model_name
+    config = LCMConfig(embeddings_enabled=True, embedding_provider="local-qwen",
+                       embedding_model=model, local_qwen_home=str(tmp_path))
+    monkeypatch.setattr(LocalQwenProvider, "_request", lambda *a, **k: [{"mean": [1.] + [0.] * 1023}])
+    with MemoryCore(tmp_path, config=config) as memory:
+        items = ArchiveItems(memory)
+        search = DesktopSearch(items)
+        with closing(VectorStore(memory.db_path, config=config)) as store:
+            store.register_profile(model, "local-qwen", 1024, task="chunk")
+            identity = store._identity_from_profile(store._current_chunk_profile())
+
+            def seed(n, text, score, *, source="hermes", end=None):
+                ref = add(items, n, text, source=source)
+                key = int(ref.split(":")[2])
+                store.record_chunk_embedding(
+                    f"{key}:0", model, [score, math.sqrt(1-score**2)] + [0.] * 1022,
+                    store_id=key, chunk_index=0, char_start=0, char_end=end or len(text),
+                    token_estimate=5, identity=identity)
+                return ref
+
+            seed(1, "Ja, stimmt.", .59)
+            seed(2, "Ein anderer Abschnitt. Hier geht es um Kekse.", .58, end=20)
+            seed(3, "[CONTEXT COMPACTION — REFERENCE ONLY] Kekse", .92)
+            seed(4, "Schokokekse", .56)
+            seed(10, "Kekseimer", .55, end=5)
+            direct = seed(5, "Absatz. " * 80 + "KEKSE zum Kaffee.", .54)
+            seed(6, "Kekse mit Zimt", .37)
+            related = seed(7, "Wir backen heute Plätzchen mit den Kindern.", .68, source="codex")
+            seed(8, "Gut.", .67, source="codex")
+            seed(9, "[OUT-OF-BAND USER MESSAGE — a direct message from the user]", .67, source="codex")
+        if cached:
+            cache = PassageCache(memory.db_path)
+            cache.refresh()
+            memory._config._service_passages = cache
+
+        def semantic(query, source):
+            result = search.search(query=query, mode="semantic", source=source)
+            assert not result["degraded"]
+            return result["hits"]
+
+        hit, = semantic("Kekse", "hermes")
+        assert hit["ref"] == direct and hit["match_type"] == "semantic"
+        assert "KEKSE" in hit["content"] and hit["offset"] > 0
+        assert semantic("Batman", "hermes") == []
+        assert semantic("Keks012345", "hermes") == []
+        assert [h["ref"] for h in semantic("Kekse", "codex")] == [related]
+        assert search.search(query="Kekse", source="codex")["hits"] == []
+        assert search.search(query="Kekse", source="codex", mode="text")["hits"] == []
+
+
+def test_topic_cutoff_uses_distinct_ranks_and_limits_weak_suggestions():
+    from hermes_lcm.service_search import _topic_hits
+
+    ranked = [(i, .57 - i * .001, "chunk") for i in range(30)]
+    spans = {i: (i, 0) for i in range(31)}
+    fingerprints = {i: i for i in range(31)}
+    fingerprints[30] = fingerprints[0]
+    scoped = [ranked[0], (30, .57, "chunk"), *ranked[1:]]
+    assert list(_topic_hits(scoped, ranked, spans, fingerprints)) == [(0, 0), (30, 0), (1, 0), (2, 0)]
+    assert not list(_topic_hits(ranked[14:], ranked, spans, fingerprints))

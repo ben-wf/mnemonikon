@@ -18,7 +18,8 @@ own versions.
    in `.github/release-notes/vX.Y.Z.md`.
 3. Run release validation and the Mac build and tests. Push the reviewed
    commit and wait for CI on that exact commit to pass.
-4. Create an annotated `vX.Y.Z` tag at the tested commit and push that tag.
+4. Sign the annotated `vX.Y.Z` tag at the tested commit using the
+   [release signing procedure](docs/mac-updates.md#release-maintainers) and push that tag.
    The release workflow publishes the curated notes. Verify the remote tag,
    published release and latest stable version. Never move a published tag.
 

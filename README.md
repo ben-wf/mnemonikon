@@ -1,6 +1,6 @@
 # Mnemonikon
 
-[Mnemonikon v2.0.0](https://github.com/ben-wf/mnemonikon/releases/tag/v2.0.0) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
+[Mnemonikon v2.1.0](https://github.com/ben-wf/mnemonikon/releases/tag/v2.1.0) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
 
 Mnemonikon lets **Hermes and Codex remember conversations across apps on one Mac**.
 Ask Codex about a decision made in Hermes, then open the original message to
@@ -14,6 +14,7 @@ their sources. Codex keeps its own context management.
 | Use LCM in Hermes only | [Install directly from GitHub](#install-in-hermes). No separate checkout or service required for basic LCM. |
 | Replace Hermes LCM Ledger | [Migrate the plugin](#migrate-from-hermes-lcm-ledger). Keep your existing archive. |
 | Use Codex only | [Download the release](#get-the-source-files), [start the service](#start-the-local-service), then [connect Codex](#install-in-codex). |
+| Keep Codex integration and the Mac app up to date | [Set up automatic updates](#automatic-updates-on-macos) for a dedicated runtime. |
 | Share one archive between both apps | [Install in Hermes](#install-in-hermes), [download the service](#get-the-source-files), then [prepare the archive](docs/ledger-migration.md) before starting the service and connecting Codex. |
 | Try sharing selected new turns with separate archives | Follow the [project-scoped setup](docs/local-adapters.md#project-scoped-hermes-cli). |
 
@@ -112,8 +113,8 @@ Mnemonikon, run `hermes plugins update mnemonikon` in a terminal and review
 the proposed changes. An existing pin survives a reinstall from the same
 source. See [update settings and existing pins](docs/operator-guide.md#update).
 
-Hermes only updates its plugin. Update the separate service, Codex files
-and Mac app together when a change requires matching versions.
+Hermes only updates its plugin. The [Mac updater](#automatic-updates-on-macos)
+tracks stable releases for the service, Codex integration and optional Mac app.
 
 ## Migrate from Hermes LCM Ledger
 
@@ -158,20 +159,25 @@ For much older upstream installations, see the
 
 ## Get the source files
 
+**Planning to use automatic updates on macOS?** Follow the
+[managed installation](#automatic-updates-on-macos) below. Throughout
+the setup, substitute `~/.mnemonikon/runtime` for `~/GitHub`, including
+the absolute MCP `cwd`. Keep your development checkout separate.
+
 The local service, Codex adapters, migration scripts, Qwen setup and Mac
 build use the same files. Choose **one** method. If you already have this
 release in place, reuse it. Keep the folder separate from the Hermes
 plugin installation so that updating Hermes cannot move the Codex tools.
 
-- **ZIP** — [download v2.0.0](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.0.0.zip),
+- **ZIP** — [download v2.1.0](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.1.0.zip),
   extract it and place the folder containing `__init__.py` at
-  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.0.0` to `mnemonikon`.
+  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.1.0` to `mnemonikon`.
 - **Git** — clone the tagged revision into a new directory.
 
 ```bash
 mkdir -p "$HOME/GitHub"
 cd "$HOME/GitHub"
-git clone --branch v2.0.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
+git clone --branch v2.1.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
 ```
 
 For either method, run module commands from the **parent** of `mnemonikon`.
@@ -318,7 +324,7 @@ service. With separate archives the bridge copies eligible turns.
 
 ## Install in Codex
 
-Mnemonikon v2.0.0 ships a local MCP server and hooks. It has no
+Mnemonikon v2.1.0 ships a local MCP server and hooks. It has no
 [Codex plugin manifest](https://developers.openai.com/codex/plugins/build/),
 so `codex plugin add` cannot install this release. [Get the source files](#get-the-source-files)
 and [start the service](#start-the-local-service) first. Hermes is optional.
@@ -461,11 +467,50 @@ launchctl bootstrap "gui/$(id -u)" "$agents/local.mnemonikon.personal.plist"
 launchctl bootstrap "gui/$(id -u)" "$agents/local.mnemonikon.codex.personal.plist"
 ```
 
-For updates, unload the watcher first and the service second using
+For manual updates, unload the watcher first and the service second using
 `launchctl bootout "gui/$(id -u)/LABEL"` with the label from each plist.
 Replace reviewed files and bootstrap the service first. Regenerate the
 hooks, MCP paths and plists if paths change. Check the [Hermes plugin
 version](#hermes-updates) separately.
+
+## Automatic updates on macOS
+
+This optional per-user LaunchAgent updates the **Mnemonikon service,
+Codex watcher, hooks and MCP server** together. It can also rebuild and
+install the **Mac app**. Hermes has its [own update channel](#hermes-updates).
+Codex itself, models, the Python environment and your archive stay in place.
+
+1. Use one profile with both [LaunchAgents](#start-automatically-on-macos)
+   and a dedicated copy of the release at `~/.mnemonikon/runtime/mnemonikon`.
+   Use Python 3.14 and the macOS command line tools. To manage the app,
+   install it at `~/Applications/Mnemonikon.app` and keep Swift 6 available.
+2. For a new installation, extract the [release ZIP](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.1.0.zip)
+   there, renaming the extracted folder to `mnemonikon`. Use a clean copy
+   with no Git metadata or local files. Back up any existing installation
+   before changing paths. [Migration and verification](docs/mac-updates.md)
+   cover existing setups and signature checks.
+3. Complete the [Codex setup](#install-in-codex) using the runtime directory
+   as the parent. Start the service and watcher, then run the following
+   once with the same interpreter and profile. Omit `--app` to leave the app
+   alone. The installer records the current files as the trusted baseline.
+
+```bash
+cd "$HOME/.mnemonikon/runtime"
+python3.14 -ISB mnemonikon/mac_update.py enable --profile personal --app
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.mnemonikon.updater.plist"
+```
+
+The updater checks GitHub daily for a stable release, verifies its signed
+tag, tests the candidate and installs it after five minutes of Mac inactivity
+with empty delivery and indexing queues. If startup or search fails, it
+restores the previous files and restarts the previous services. Releases
+requiring migrations, configuration or dependency changes need manual review.
+
+In the Mac app open **Einstellungen → Aktualisierungen → Jetzt prüfen**.
+The installed versions and last check also appear in
+`~/.mnemonikon/updates/status.json`. New hook invocations use the installed
+code. Reopen the app or restart a long-running Codex session to pick up a
+new binary or MCP process. See [checks, pausing and recovery](docs/mac-updates.md).
 
 ## Verify both directions
 
@@ -490,7 +535,7 @@ Check coverage by source in the macOS app.
 
 ## Hermes retrieval reference
 
-The base package reports **mnemonikon v2.0.0 (15 tools)**. Use the installed
+The base package reports **mnemonikon v2.1.0 (15 tools)**. Use the installed
 commit for build identity. The [tool reference](docs/retrieval-tools.md)
 describes the full arguments and optional features.
 

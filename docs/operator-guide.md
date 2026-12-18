@@ -71,7 +71,8 @@ plugins across the profile. It does not remove a pin or change the interval.
   its full `--ref` and `--force`. This can accept a caution without prompting.
 - **Development link** — update the linked checkout yourself.
 
-If you also run the service or Codex tools, update their separate
+For a managed runtime, follow [automatic Mac updates](mac-updates.md).
+If you maintain the service or Codex tools manually, update their
 [source directory](../README.md#get-the-source-files) separately when needed.
 Preserve the profile and archive paths.
 
@@ -134,7 +135,7 @@ Typical output:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.0.0 (15 tools)
+  ✓ mnemonikon v2.1.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

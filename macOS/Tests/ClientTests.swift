@@ -4,6 +4,11 @@ import Foundation
 struct ClientTests {
     @MainActor
     static func main() async throws {
+        let report = Data(#"{"installed":"2.1.0","app":"2.1.0","latest":"2.2.0","checked":123,"state":"waiting"}"#.utf8)
+        let pending = try JSONDecoder().decode(UpdateStatus.self, from: report)
+        precondition(!pending.busy && pending.message.contains("2.2.0"))
+        let recovery = try JSONDecoder().decode(UpdateStatus.self, from: Data(#"{"installed":"2.1.0","state":"rollback"}"#.utf8))
+        precondition(recovery.app == nil && recovery.message.contains("wiederhergestellt"))
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
         let client = Client(home: home, profile: "sample")
         precondition(Client.profiles(at: home) == ["sample"])

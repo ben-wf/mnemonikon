@@ -11,7 +11,12 @@ macOS/build.sh
 open macOS/build/Mnemonikon.app
 ```
 
-The build produces a locally signed app for the Mac's architecture. To keep it, drag it to Applications in your home folder. Quit an older copy before replacing it. This build has no Developer ID signature, notarization, automatic updates or login item.
+The build produces a locally signed app for the Mac's architecture. To keep it, drag it to Applications in your home folder. Quit an older copy before replacing it. This build has no Developer ID signature, notarization or login item.
+
+For [automatic updates](../README.md#automatic-updates-on-macos), enable the
+local updater with `--app`. It builds the app from a verified release tag
+using Swift 6. Open **Einstellungen → Aktualisierungen** to see versions and
+check for releases. Reopen a running app to load the installed version.
 
 ## Using the app
 

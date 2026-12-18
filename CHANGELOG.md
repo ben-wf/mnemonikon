@@ -2,6 +2,11 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.1.0 - 2026-12-18
+
+- Add opt-in signed release updates for the local service, Codex integration and Mac app. The updater waits for idle time, checks the archive and search, and restores the previous files if activation fails.
+- Show version information and a release check in the Mac app settings. [Setup and recovery](docs/mac-updates.md).
+
 ## v2.0.0 - 2026-12-18
 
 - Share a local archive between Hermes and Codex. Search and fetch originals via MCP, recall relevant quotes on eligible turns and import selected Codex history.

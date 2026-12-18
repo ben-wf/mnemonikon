@@ -64,9 +64,11 @@ def test_release_identity_surfaces_are_synchronized():
     assert reply["result"]["serverInfo"]["version"] == RELEASE_VERSION
     assert f"releases/tag/v{RELEASE_VERSION}" in readme
     assert f"git clone --branch v{RELEASE_VERSION} " in readme
-    assert f"refs/tags/v{RELEASE_VERSION}^{{}}" in readme
+    packaging = (REPO_ROOT / "docs" / "packaging.md").read_text(encoding="utf-8")
+    assert "hermes plugins install ben-wf/mnemonikon --enable" in readme.splitlines()
+    assert f"refs/tags/v{RELEASE_VERSION}^{{}}" in packaging
     assert f"/archive/refs/tags/v{RELEASE_VERSION}.zip" in readme
-    assert f"/tree/v{RELEASE_VERSION}" in readme
+    assert f"/tree/v{RELEASE_VERSION}" in packaging
     assert f"mnemonikon-{RELEASE_VERSION}" in readme
     assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in readme
     assert f"mnemonikon v{RELEASE_VERSION} (15 tools)" in operator_guide

@@ -10,7 +10,7 @@ This page holds the detailed install, activation, configuration, diagnostics, an
 
 ## Install
 
-For a published release, [install directly in Hermes](../README.md#install-in-hermes).
+For a tracked Git installation, [install directly in Hermes](../README.md#install-in-hermes).
 When upgrading Ledger, [check the existing embedding profiles](local-qwen.md#check-a-shared-index)
 before switching a shared archive. Mnemonikon v2 removes local E5 inference.
 
@@ -49,16 +49,30 @@ Restart Hermes after changing plugin or context-engine config.
 ## Update
 
 Check the source with `hermes plugins list --enabled --no-bundled`.
-Hermes 1.0.6 keeps an explicit `--ref` pin on the selected commit.
-To change it, review the new release and its migration instructions first.
-Back up the profile and stop active clients and writers. Repeat the
-installation from the original source with the new full commit ID and
-`--force`. This replaces the installed plugin and can accept a `CAUTION`
-verdict without prompting. Review the source before proceeding. For a
-development link, update the linked checkout instead.
+With Hermes 1.0.6, `hermes plugins auto-update` reports the profile's
+update setting. The gateway checks when due at startup and periodically.
+`plugins.auto_update_check_hours` defaults to 24 and zero disables checks.
+`hermes plugins auto-update on` enables automatic application for eligible
+plugins across the profile. It does not remove a pin or change the interval.
+
+- **Tracked Git** — Mnemonikon follows the default branch, including
+  changes between releases. Check with `hermes plugins check-updates`.
+  A `CAUTION` scan or new permissions require review. Use
+  `hermes plugins update mnemonikon` interactively. A dangerous scan blocks
+  the update. New sessions load updated code.
+- **Pinned Git** — reinstalling from the same source without `--ref`
+  retains the old pin, even with `--force`. To switch to tracking, back
+  up the configuration, archive, external payloads and local plugin changes
+  first. Stop writers. Remove the old plugin through Hermes, then follow the
+  [standard installation](../README.md#install-in-hermes). Removing a plugin
+  can clear settings and grants. Restore the intended settings and verify
+  the engine, archive binding and sharing scope before resuming work.
+  To stay pinned, review the new commit and repeat the original install with
+  its full `--ref` and `--force`. This can accept a caution without prompting.
+- **Development link** — update the linked checkout yourself.
 
 If you also run the service or Codex tools, update their separate
-[source directory](../README.md#get-the-source-files) to the same release.
+[source directory](../README.md#get-the-source-files) separately when needed.
 Preserve the profile and archive paths.
 
 Restart Hermes after updating.

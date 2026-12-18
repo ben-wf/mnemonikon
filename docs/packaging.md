@@ -7,10 +7,27 @@ The core archive and full-text search use SQLite. Optional retrieval
 dependencies and the supported host range are documented in
 [the dependency contract](../dependency-contract.json).
 
-For the published version, [install directly from GitHub](../README.md#install-in-hermes).
-Hermes checks out the pinned commit itself. The [service and Codex
+The [standard Hermes installation](../README.md#install-in-hermes) follows
+the GitHub repository's default branch. The [service and Codex
 adapters](../README.md#get-the-source-files) also work from the extracted
 release ZIP.
+
+## Pin a release
+
+Use this only if you want to hold the plugin at a reviewed release.
+Hermes 1.0.6 requires a full commit ID for `--ref`. Resolve the annotated
+tag to the commit it points to. Pinned installations skip automatic updates.
+
+```bash
+release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.0.0^{}') &&
+  hermes plugins install ben-wf/mnemonikon --ref "${release%%[[:space:]]*}" --enable
+```
+
+Review the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.0.0)
+and any scan findings before accepting. Follow the [Hermes setup steps](../README.md#install-in-hermes)
+to select the engine and check the installation.
+
+## Local checkout
 
 To install a reviewed local Git commit instead, run this from the checkout
 root. The command needs Git history and excludes uncommitted changes.

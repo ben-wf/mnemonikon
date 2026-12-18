@@ -48,20 +48,20 @@ contents and stored vectors stay intact.
 ## Install in Hermes
 
 If another LCM plugin is active, [stop and back it up first](#migrate-from-hermes-lcm-ledger).
-For a fresh installation, run this in an interactive terminal. Hermes
-downloads its own copy directly from GitHub. Hermes 1.0.6 requires the
-full 40-character commit ID for `--ref`. The first line resolves the
-annotated release tag to that commit. Passing `--ref v2.0.0` fails.
-Omitting `--ref` would follow the repository's default branch on install.
+For a fresh installation, run this in an interactive terminal.
 
 ```bash
-release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.0.0^{}') &&
-  hermes plugins install ben-wf/mnemonikon --ref "${release%%[[:space:]]*}" --enable
+hermes plugins install ben-wf/mnemonikon --enable
 ```
+
+Hermes downloads its own copy from GitHub and tracks the default branch
+(`main`). This includes commits between releases. The optional `--enable`
+flag enables the plugin during installation. For a fixed release instead,
+see [pinning a release](docs/packaging.md#pin-a-release).
 
 Hermes treats this repository as a community source. In the tested
 installation, the security scan reported `CAUTION` and asked whether to
-continue. Review the findings and the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.0.0)
+continue. Review the findings and the [source](https://github.com/ben-wf/mnemonikon/tree/main)
 before accepting. A non-interactive install can stop here. If you decline
 or installation fails, leave the current context engine unchanged.
 
@@ -73,7 +73,8 @@ hermes plugins list --enabled --no-bundled
 hermes config get context.engine
 ```
 
-Look for `mnemonikon`, `enabled`, version `2.0.0` and a pinned Git source.
+Look for `mnemonikon`, `enabled` and source `git`. A `git pinned@…`
+entry means the installation is held at a specific commit.
 The engine should be `lcm`. Enable only one LCM provider per Hermes profile.
 See [local checkout installation](docs/packaging.md) if you maintain your own fork.
 
@@ -94,6 +95,25 @@ For the shared setup, keep these files together when planning backups.
 | `~/.mnemonikon/profiles/personal/` | Holds `archive-id`, SQLite, summaries, indexes and `lcm-large-outputs/` |
 | `~/.mnemonikon/pending/` | Holds delivery and retry state |
 | `~/.hermes/state.db` | Stays in Hermes and provides session and admission records |
+
+### Hermes updates
+
+With Hermes 1.0.6, the running gateway checks for plugin updates every
+24 hours by default. It applies eligible updates automatically. New sessions
+load the updated code. Check your profile and look for pending updates with
+
+```bash
+hermes plugins auto-update
+hermes plugins check-updates
+```
+
+**A security warning can require manual review.** If the gateway skips
+Mnemonikon, run `hermes plugins update mnemonikon` in a terminal and review
+the proposed changes. An existing pin survives a reinstall from the same
+source. See [update settings and existing pins](docs/operator-guide.md#update).
+
+Hermes only updates its plugin. Update the separate service, Codex files
+and Mac app together when a change requires matching versions.
 
 ## Migrate from Hermes LCM Ledger
 
@@ -416,8 +436,8 @@ launchctl bootstrap "gui/$(id -u)" "$agents/local.mnemonikon.codex.personal.plis
 For updates, unload the watcher first and the service second using
 `launchctl bootout "gui/$(id -u)/LABEL"` with the label from each plist.
 Replace reviewed files and bootstrap the service first. Regenerate the
-hooks, MCP paths and plists if paths change. Update the [installed Hermes
-copy](docs/operator-guide.md#update) separately to the same release.
+hooks, MCP paths and plists if paths change. Check the [Hermes plugin
+version](#hermes-updates) separately.
 
 ## Verify both directions
 

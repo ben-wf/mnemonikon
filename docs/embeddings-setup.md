@@ -11,10 +11,13 @@ Semantic and hybrid retrieval are opt-in. Choose a provider for the index and qu
 | Ollama | $0 | no | Ollama app/daemon | you already run Ollama |
 | [Local Qwen3](local-qwen.md) | $0 | no | Offline MLX worker, model and tokenizer | shared search with German keyword suggestions on Apple Silicon |
 
-For a shared E5 service, follow the [Qwen migration procedure](local-qwen.md) before changing providers.
+For a shared E5 service or a Ledger copy intended for sharing,
+[check the index first](local-qwen.md#check-a-shared-index). For a standalone
+Ledger installation, follow the [Hermes-only steps](local-qwen.md#hermes-only).
+Mnemonikon no longer provides local E5 inference.
 
-All providers feed the same store. Switching provider/model is one config change plus a backfill;
-each full identity keeps its own vectors, so switching **back** to a
+Supported native providers feed the same store. Switching provider/model requires configuration, warmup and a backfill.
+Each full identity keeps its own vectors, so switching **back** to a
 previously-registered provider reactivates its vectors with no re-backfill (see *Switching or
 removing providers*).
 
@@ -144,6 +147,9 @@ therefore reports bounded coverage rather than claiming universal pre-bound sour
 
 ## Switching or removing providers
 
+The following steps apply to independent Hermes indexes with supported
+providers. For shared archives, use the [service migration guide](local-qwen.md#check-a-shared-index).
+
 Change provider/model → run `/lcm embed warmup` (registers the new profile as the current identity)
 → `/lcm embed backfill --apply` (embeds under the new identity; the previous model's vectors are
 kept separate and never mixed). Every vector is published under the exact identity that produced it
@@ -196,8 +202,9 @@ unless you pass an explicit acknowledgment:
 /lcm embed backfill --corpus chunks --apply --confirm-raw-text
 ```
 
-Local providers (**fastembed**, **ollama**) never transmit text off the machine, so the gate is
-waived for them. Dry runs (no `--apply`) never send anything and never require the flag.
+The gate is waived for **fastembed**, **ollama** and **local-qwen**.
+Verify the configured Ollama endpoint is local before processing private text.
+Dry runs (no `--apply`) never send anything and never require the flag.
 
 > **Redaction caveat.** `LCM_SENSITIVE_PATTERNS_ENABLED` redaction runs at **ingest** time, so it
 > only affects text stored *after* it was enabled. Turning it on does **not** retro-redact history
@@ -206,7 +213,12 @@ waived for them. Dry runs (no `--apply`) never send anything and never require t
 
 ## Keep new archive text searchable automatically
 
-For Local Qwen3, run `/lcm embed warmup`, turn on **Automatically index new archive text** in Mnemonikon settings (or set `LCM_EMBEDDING_AUTO_INDEX=true`), and restart Hermes. Embeddings must also be enabled. Mnemonikon records the archive position on first activation. It checks for new rows roughly once a minute while Hermes is running and catches up from its saved position after a restart.
+For an [independent Hermes archive](local-qwen.md#hermes-only), enable
+embeddings and automatic indexing and run `/lcm embed warmup` in a fresh
+session. Hermes records the archive position on first activation. It checks
+for new rows roughly once a minute while running and catches up after a
+restart. For a [unified archive](ledger-migration.md#3-check-the-index-before-switching-hermes),
+the shared service handles indexing. Start it with `--qwen-home`.
 
 Automatic Local Qwen3 indexing includes user messages, assistant replies (including short replies) and new leaf summaries. It skips rows with tool calls, tool results, system roles and recognized background notices. Raw storage, FTS, compaction, existing vectors and explicit manual chunk policies are unchanged. Long messages are windowed. Empty bodies have no text to embed. Attachments and external files are included only to the extent their text is stored in the message body. The text is processed by the local worker. Each archive has its own progress markers. A failed batch is retried and completed entries are reused. For conversation text predating automatic enrollment, see [Recover older conversations](local-service.md#recover-older-conversations). A manual full-corpus backfill can still include tools.
 

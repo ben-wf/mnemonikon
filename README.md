@@ -100,6 +100,12 @@ Mnemonikon reads the ordinary and compact archive formats of
 [Hermes LCM Ledger 1.1.4](https://github.com/ben-wf/hermes-lcm-ledger).
 Replacing the plugin and moving the data are separate decisions.
 
+**Coming from local E5?** Mnemonikon can read the archive, but it no
+longer runs E5. Qwen builds new vectors from the original text. For a
+shared archive, [check the copied index before switching Hermes](docs/ledger-migration.md#3-check-the-index-before-switching-hermes).
+For [Hermes alone](docs/local-qwen.md#hermes-only), use the native
+embedding commands. Full-text search works without either model.
+
 1. Record the active profile, plugin revision, `lcm_status` database path,
    payload directory, and a known message or external reference. Finish
    active work. Close CLI and Desktop, stop the gateway with `hermes gateway stop`
@@ -107,13 +113,17 @@ Replacing the plugin and moving the data are separate decisions.
 2. Keep a private backup of the configuration, database and matching
    `lcm-large-outputs/`. Use SQLite's backup API or an offline backup that includes
    any `-wal` and `-shm` companions. Rehearse on an isolated copy first.
-   Keep the original index until the [Qwen migration](docs/local-qwen.md) is verified.
+   Keep the original index and old runtime through verification.
 3. Run `hermes plugins disable hermes-lcm-ledger`. Follow the
    [Hermes installation commands](#install-in-hermes). In the active
    `config.yaml`, merge settings from `plugins.entries.hermes-lcm-ledger`
    into `plugins.entries.mnemonikon`. Preserve `lcm:`, `context.engine: lcm`
-   and unrelated settings. Update plugin checks in any watchdog or automation.
-4. **To stay in Hermes**, retain the database and payload paths. Start the
+   and unrelated settings. Remove stale E5 provider and model overrides,
+   including environment variables. Leave embeddings and automatic indexing
+   disabled until you configure the selected path. Update plugin checks in
+   any watchdog or automation.
+4. **To stay in Hermes**, retain the database and payload paths. For Qwen,
+   complete the [standalone indexing steps](docs/local-qwen.md#hermes-only) first. Start the
    gateway with `hermes gateway start` if previously running. Check
    `lcm_status` and recover the original with `lcm_expand`. No reimport is needed.
    **To move to one shared database**, keep writers stopped and continue

@@ -145,7 +145,42 @@ partially written destination. If the original database references missing
 payloads, a copy cannot restore them. Verify known external references against
 your backup.
 
-## 3. Activate the binding
+## 3. Check the index before switching Hermes
+
+The copy preserves the Ledger embedding profiles. Packing the database
+does not convert vectors. Keep the **original** Hermes archive in place,
+all writers stopped and the binding inactive during this step.
+
+- **Full text only** — leave `embeddings_enabled` and `embedding_auto_index`
+  off in Hermes, remove any E5 overrides and omit `--qwen-home`. Continue
+  with step 4. You can migrate the shared index later.
+- **Local semantic search** — [install the Qwen worker](local-qwen.md#install-the-worker)
+  or verify an existing installation. [Inspect the copied profiles](local-qwen.md#check-a-shared-index)
+  in `~/.mnemonikon/profiles/personal`. With two active E5 profiles, run
+  [prepare and activate](local-qwen.md#migrate-a-service-managed-e5-profile)
+  on this copy before starting the service. With no existing index, skip
+  both commands. Stop for incomplete or mixed profiles. Do not run
+  `/lcm embed warmup` on the shared copy.
+
+For Qwen, test the target from the checkout parent in a dedicated terminal.
+Use the same profile and Python interpreter as the migration. Keep Codex
+and Hermes clients disconnected and deletion tracking off.
+
+```bash
+cd "$HOME/GitHub"
+python3.14 -B -m mnemonikon.service serve --profile personal --ledger-history --qwen-home "$HOME/.mnemonikon"
+```
+
+In another terminal [check status](../README.md#check-the-service).
+Verify the printed archive ID, `"unified": true`, `"embeddings": "local-qwen"`
+and `"embedding_backend": "mlx"`. A new index fills in the background.
+Check a known eligible historical message with semantic search and fetch
+its original if available. Stop this test service with Ctrl-C before
+continuing. If a check fails, leave the original archive and binding alone.
+For native Hermes semantic retrieval, apply the [Qwen settings](local-qwen.md#hermes-settings)
+before restarting Hermes.
+
+## 4. Activate the binding
 
 Keep the printed boundary. Enter it as the integer `desktop_sync_after` in
 the [Hermes settings](../README.md#connect-hermes-to-the-service). This is
@@ -185,13 +220,16 @@ the profile's `archive-id`, Hermes binding, database, external files and
 private pending queues together in your recovery plan. Do not symlink the
 database. SQLite needs one canonical path for its WAL and locks.
 
-## 4. Verify before accepting new work
+## 5. Verify before accepting new work
 
-1. [Start the service](../README.md#start-the-local-service) with
-   `--ledger-history` to expose the approved seed. For a legacy E5 profile,
-   [migrate to Qwen](local-qwen.md) before enabling semantic search. Leave automatic deletion off during rehearsal.
+1. For Qwen, restart the service with the command from step 3. For full
+   text alone, use the [shared archive command](../README.md#one-shared-archive).
+   Keep `--ledger-history` and the selected model options in the LaunchAgent.
+   Leave automatic deletion off during rehearsal.
 2. Check that `status` returns the printed archive ID, `"unified": true` and
-   matching `messages` and `fts_rows`. The embedding cursor may need time to catch up.
+   matching `messages` and `fts_rows`. With Qwen, check the backend again
+   and monitor `pending_messages`. Zero means the message cursor has caught
+   up. Tool output and other excluded rows need no conversation vector.
 3. If you have not configured the Codex tools yet, follow
    [the MCP step](../README.md#1-enable-the-two-memory-tools) for the read
    test. Fetch a known historical message if available. Keep automatic
@@ -201,7 +239,8 @@ database. SQLite needs one canonical path for its WAL and locks.
    on the recorded examples. Check that no new `~/.hermes/lcm.db` appears.
 5. [Connect Codex](../README.md#install-in-codex) and run the two-way test
    before importing older chats. After acceptance, remove the disabled
-   Ledger plugin, obsolete monitors and redundant working copies. Keep a
+   Ledger plugin, obsolete monitors and redundant working copies, including
+   the private Qwen migration cache. It does not track later deletions. Keep a
    tested backup according to your retention policy.
 
 **Rollback before new writes.** Stop all writers. Set the binding aside,

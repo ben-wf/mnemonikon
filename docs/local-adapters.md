@@ -1,11 +1,11 @@
 # Local Codex and Hermes exchange
 
-These adapters are opt-in. The scripts below assume a trusted checkout
-named `mnemonikon` under `~/GitHub`. Run them from `~/GitHub` with a
-recent Python 3 and the Codex CLI on PATH. The adapter was tested with
-CLI 0.178.0, fabricated histories and a temporary Codex home. The Hermes
-side requires this checkout as the active plugin in the chosen profile.
-A separately installed plugin is unaffected by editing this checkout.
+These adapters are opt-in. The examples use [release source files](../README.md#get-the-source-files)
+in `~/GitHub/mnemonikon`. Run them from `~/GitHub` with Python 3.14 and the
+Codex CLI on PATH. The adapter was tested with CLI 0.178.0, fabricated
+histories and a temporary Codex home. For Hermes, [install the matching
+plugin](../README.md#install-in-hermes) in the chosen profile.
+The installed plugin and the service files are updated separately.
 
 ## Decide what to share
 

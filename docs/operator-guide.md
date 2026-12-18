@@ -10,18 +10,12 @@ This page holds the detailed install, activation, configuration, diagnostics, an
 
 ## Install
 
-For a release checkout, follow the [installation instructions](../README.md#before-you-start).
+For a published release, [install directly in Hermes](../README.md#install-in-hermes).
 When upgrading Ledger, [check the existing embedding profiles](local-qwen.md#check-a-shared-index)
 before switching a shared archive. Mnemonikon v2 removes local E5 inference.
 
-To install the exact commit of a local checkout:
-
-```bash
-hermes plugins install "file://$(pwd -P)" --ref "$(git rev-parse HEAD)"
-```
-
-For development, `./scripts/install.sh` links this checkout and its skill into
-the selected profile. Use just one installation method per profile.
+For a local commit or development link, see [packaging](packaging.md).
+Use just one installation method per profile.
 
 When replacing another LCM plugin, stop all writers and take a consistent backup
 of the profile database and its external payload directory. Replace
@@ -54,9 +48,18 @@ Restart Hermes after changing plugin or context-engine config.
 
 ## Update
 
-For a managed installation, install the next reviewed commit from the same
-Mnemonikon checkout using `hermes plugins install` with `--ref` and `--force`.
-For a development link, update the linked checkout.
+Check the source with `hermes plugins list --enabled --no-bundled`.
+Hermes 1.0.6 keeps an explicit `--ref` pin on the selected commit.
+To change it, review the new release and its migration instructions first.
+Back up the profile and stop active clients and writers. Repeat the
+installation from the original source with the new full commit ID and
+`--force`. This replaces the installed plugin and can accept a `CAUTION`
+verdict without prompting. Review the source before proceeding. For a
+development link, update the linked checkout instead.
+
+If you also run the service or Codex tools, update their separate
+[source directory](../README.md#get-the-source-files) to the same release.
+Preserve the profile and archive paths.
 
 Restart Hermes after updating.
 

@@ -12,8 +12,8 @@ today's sharing policy. Tool output and summaries remain available to native LCM
 
 ## 1. Check the starting point
 
-- Use Python 3.14 and the reviewed `mnemonikon` checkout from the
-  [README](../README.md#before-you-start). The examples use macOS, the default
+- Use Python 3.14 and the [release source files](../README.md#get-the-source-files)
+  matching the installed Hermes plugin. The examples use macOS, the default
   Hermes home and the standard database and payload paths. Resolve any custom
   paths, profile selection, externalization settings and environment overrides
   first. Preserve the old index until the migration is verified.

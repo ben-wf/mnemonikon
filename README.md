@@ -10,11 +10,11 @@ their sources. Codex keeps its own context management.
 
 | What you want | Where to start |
 | --- | --- |
-| Search a running profile from the Mac menu bar | [Build the native Mac app](macOS/README.md) and open Mnemonikon. |
-| Use LCM in Hermes only | [Install the plugin](#install-in-hermes). No service required. |
+| Search a running profile from the Mac menu bar | [Download the release](#get-the-source-files), then [build the native Mac app](macOS/README.md). |
+| Use LCM in Hermes only | [Install directly from GitHub](#install-in-hermes). No separate checkout or service required for basic LCM. |
 | Replace Hermes LCM Ledger | [Migrate the plugin](#migrate-from-hermes-lcm-ledger). Keep your existing archive. |
-| Use Codex only | [Start the service](#start-the-local-service), then [connect Codex](#install-in-codex). |
-| Share one archive between both apps | Install the Hermes plugin, [prepare the archive](docs/ledger-migration.md), then connect both apps. |
+| Use Codex only | [Download the release](#get-the-source-files), [start the service](#start-the-local-service), then [connect Codex](#install-in-codex). |
+| Share one archive between both apps | [Install in Hermes](#install-in-hermes), [download the service](#get-the-source-files), then [prepare the archive](docs/ledger-migration.md) before starting the service and connecting Codex. |
 | Try sharing selected new turns with separate archives | Follow the [project-scoped setup](docs/local-adapters.md#project-scoped-hermes-cli). |
 
 **Decide who may read the archive first.** The examples use one private
@@ -26,11 +26,13 @@ instructions.
 
 ## Before you start
 
-The shared setup below targets macOS and local Codex. The Hermes plugin
-also runs on Linux. Use Python 3.14 with SQLite FTS5, Git, and the clients
-you plan to connect. The [plugin manifest](plugin.yaml) requires Hermes
-`>=0.23.4,<1.1`. Codex history access requires a signed-in Codex CLI with
-the local App Server. Full-text search works without an embedding model.
+- **Hermes** needs Git and a [compatible Hermes version](plugin.yaml)
+  (`>=0.23.4,<1.1`) with Python 3.14 and SQLite FTS5. For basic LCM on
+  macOS or Linux, go straight to [Install in Hermes](#install-in-hermes).
+- **Codex and the shared service** use a persistent local copy of Mnemonikon
+  and Python 3.14 with SQLite FTS5. The examples target macOS. Reading Codex
+  history requires a signed-in Codex CLI with the local App Server.
+  Full-text search works without an embedding model.
 
 Shared search returns up to the requested limit, including zero results.
 Full-text matches (`match_type: text`) come first. Put a whole phrase in
@@ -43,47 +45,43 @@ Repeated copies of a message appear once, and known Hermes process notices
 are skipped. This changes search results only. Existing references, message
 contents and stored vectors stay intact.
 
-For a new installation, clone the release tag below. The Hermes installer
-uses the local Git history, which GitHub's source ZIP omits. If you already
-have a checkout, skip the clone and verify your revision. If Python 3.14
-has a different executable name, substitute its absolute path throughout.
-
-```bash
-mkdir -p "$HOME/GitHub"
-cd "$HOME/GitHub"
-git clone --branch v2.0.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
-cd mnemonikon
-git rev-parse HEAD
-python3.14 -c 'import sqlite3, sys; print(sys.executable); sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(x)")'
-```
-
-Review the commit before installing. Keep the directory
-name `mnemonikon`. Run Python module commands from its **parent directory**
-`~/GitHub`. The examples use default host homes. The generated hooks and
-LaunchAgents depend on the exact checkout and interpreter paths.
-
 ## Install in Hermes
 
 If another LCM plugin is active, [stop and back it up first](#migrate-from-hermes-lcm-ledger).
-Install the reviewed commit from the repository root.
+For a fresh installation, run this in an interactive terminal. Hermes
+downloads its own copy directly from GitHub. Hermes 1.0.6 requires the
+full 40-character commit ID for `--ref`. The first line resolves the
+annotated release tag to that commit. Passing `--ref v2.0.0` fails.
+Omitting `--ref` would follow the repository's default branch on install.
 
 ```bash
-cd "$HOME/GitHub/mnemonikon"
-hermes plugins install "file://$(pwd -P)" --ref "$(git rev-parse HEAD)" --enable
+release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.0.0^{}') &&
+  hermes plugins install ben-wf/mnemonikon --ref "${release%%[[:space:]]*}" --enable
+```
+
+Hermes treats this repository as a community source. In the tested
+installation, the security scan reported `CAUTION` and asked whether to
+continue. Review the findings and the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.0.0)
+before accepting. A non-interactive install can stop here. If you decline
+or installation fails, leave the current context engine unchanged.
+
+After a successful installation, select the engine and check the active profile.
+
+```bash
 hermes config set context.engine lcm
 hermes plugins list --enabled --no-bundled
 hermes config get context.engine
 ```
 
-Hermes installs a separate copy of the selected commit. Its package manager
-may need network access for dependencies. The plugin ID is `mnemonikon` and
-the context engine is `lcm`. Enable only one LCM provider per Hermes profile.
+Look for `mnemonikon`, `enabled`, version `2.0.0` and a pinned Git source.
+The engine should be `lcm`. Enable only one LCM provider per Hermes profile.
+See [local checkout installation](docs/packaging.md) if you maintain your own fork.
 
 - **Hermes only.** Open a fresh CLI session. If the gateway is running, let
   active turns finish and run `hermes gateway restart`. Ask Hermes to run
   `lcm_status` and `lcm_doctor`. Check the plugin identity and database path.
   By default Hermes writes to `~/.hermes/lcm.db`.
-- **One shared archive.** Keep writers stopped and follow the
+- **One shared archive.** Keep writers stopped, [get the source files](#get-the-source-files) and follow the
   [offline setup](docs/ledger-migration.md) before starting the service or
   importing Codex history. Hermes may already have created an empty database.
   Use the empty-profile option only when no database exists.
@@ -138,9 +136,40 @@ embedding commands. Full-text search works without either model.
 For much older upstream installations, see the
 [schema upgrade notes](docs/operator-guide.md#upgrade-from-v0200-or-v0210-rc2-to-v100-rc1).
 
+## Get the source files
+
+The local service, Codex adapters, migration scripts, Qwen setup and Mac
+build use the same files. Choose **one** method. If you already have this
+release in place, reuse it. Keep the folder separate from the Hermes
+plugin installation so that updating Hermes cannot move the Codex tools.
+
+- **ZIP** — [download v2.0.0](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.0.0.zip),
+  extract it and place the folder containing `__init__.py` at
+  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.0.0` to `mnemonikon`.
+- **Git** — clone the tagged revision into a new directory.
+
+```bash
+mkdir -p "$HOME/GitHub"
+cd "$HOME/GitHub"
+git clone --branch v2.0.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
+```
+
+For either method, run module commands from the **parent** of `mnemonikon`.
+Check SQLite FTS5 and note the absolute Python path for Codex. Substitute
+your interpreter path throughout if its executable has a different name.
+
+```bash
+cd "$HOME/GitHub"
+python3.14 -BS -c 'import sqlite3, sys, mnemonikon; print(sys.executable, mnemonikon.__file__, sep="\n"); sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(x)")'
+```
+
+The second line of output should end in `/GitHub/mnemonikon/__init__.py`.
+Keep this location stable. Hooks and LaunchAgents record absolute paths.
+
 ## Start the local service
 
-Choose **one** command in a dedicated terminal. The service uses a private
+Once the [source files](#get-the-source-files) are in place, choose **one**
+command in a dedicated terminal. The service uses a private
 Unix socket and stores its database at `~/.mnemonikon/profiles/personal/lcm.db`.
 
 ### Codex only or separate archives
@@ -269,6 +298,11 @@ service. With separate archives the bridge copies eligible turns.
 
 ## Install in Codex
 
+Mnemonikon v2.0.0 ships a local MCP server and hooks. It has no
+[Codex plugin manifest](https://developers.openai.com/codex/plugins/build/),
+so `codex plugin add` cannot install this release. [Get the source files](#get-the-source-files)
+and [start the service](#start-the-local-service) first. Hermes is optional.
+
 The MCP server provides explicit search and fetch. Hooks provide automatic
 recall and queue completed turns. The watcher delivers them. Use the same
 profile, Codex account and `CODEX_HOME` in all three places.
@@ -276,8 +310,9 @@ profile, Codex account and `CODEX_HOME` in all three places.
 ### 1. Enable the two memory tools
 
 Merge this [MCP configuration](https://developers.openai.com/codex/mcp/)
-into `~/.codex/config.toml`. Replace both example paths. Use the absolute
-Python path printed in [Before you start](#before-you-start).
+into `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`). Replace
+both paths. Use the [Python path printed earlier](#get-the-source-files).
+Set `cwd` to the absolute **parent directory** of `mnemonikon`.
 
 ```toml
 [mcp_servers.Mnemonikon]
@@ -291,7 +326,8 @@ The optional `--tool-timeout` argument changes the Mnemonikon client's
 [timeout settings](docs/local-adapters.md#shared-memory-timeouts) before
 changing either one.
 
-Open a new Codex session and check `/mcp`. You should see
+Run `codex mcp get Mnemonikon` to verify the saved command and working
+directory. Open a new Codex session and check `/mcp`. You should see
 `mnemonikon_search` and `mnemonikon_fetch`. This grants access to the
 entire shared collection. Skip this step for a project-restricted client.
 
@@ -380,8 +416,8 @@ launchctl bootstrap "gui/$(id -u)" "$agents/local.mnemonikon.codex.personal.plis
 For updates, unload the watcher first and the service second using
 `launchctl bootout "gui/$(id -u)/LABEL"` with the label from each plist.
 Replace reviewed files and bootstrap the service first. Regenerate the
-hooks and plists if paths change. Update the installed Hermes copy from
-the same reviewed commit with `--force` on the original install command.
+hooks, MCP paths and plists if paths change. Update the [installed Hermes
+copy](docs/operator-guide.md#update) separately to the same release.
 
 ## Verify both directions
 

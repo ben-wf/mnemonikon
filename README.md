@@ -200,10 +200,24 @@ lookup can delay a response. On timeout, the turn continues without the
 shared quotes. An explicit tool can return `service_unavailable`. Neither
 timeout deletes messages or changes native context compression.
 
-The standard Codex `UserPromptSubmit` hook already allows 5 seconds for
-the command. Keep that entry when upgrading. If you have shorter host
-limits or want longer searches, see [timeout settings and upgrade checks](docs/local-adapters.md#shared-memory-timeouts)
-for both hosts, including the distinction between hook and MCP timeouts.
+The default Mnemonikon `UserPromptSubmit` hook for Codex allows 5 seconds
+for the command. Keep that entry when [upgrading with the defaults](docs/local-adapters.md#upgrading-without-changing-configuration).
+
+### Older Apple silicon Macs
+
+On an older Mac such as an M1, local searches may take longer under load.
+If you see repeated timeouts, increase only the affected limit. Try **6 s
+for automatic recall** or **20 s for explicit search and fetch**. These
+are starting points. A longer recall limit can delay each affected turn.
+
+- **Hermes** — set `prompt_timeout_s: 6` or `tool_timeout_s: 20` in the
+  [Mnemonikon plugin settings](docs/local-adapters.md#optional-hermes-overrides).
+- **Codex** — use [`--prompt-timeout 6` for the prompt hook or
+  `--tool-timeout 20` for MCP](docs/local-adapters.md#optional-codex-overrides).
+  The hook generator raises the command timeout to 7 seconds.
+
+An empty result alone is no reason to increase the timeout.
+[Check the lookup](docs/local-adapters.md#checking-a-slow-lookup) first.
 
 ## Connect Hermes to the service
 

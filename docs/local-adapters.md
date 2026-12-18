@@ -81,8 +81,9 @@ python3 -BS -m mnemonikon.service status --profile demo
   `unreadable_threads`, `unresolved_forks`, `oversize`, `item_conflict`
   and `stale_reference`. An interrupted run can be repeated after review.
   A page over 64 MiB ends the scan. Use the same profile and scope on retry.
-  The service indexes full text immediately. E5 requires a configured worker
-  and can lag behind ingestion.
+  The service indexes full text immediately. Semantic indexing with
+  [local Qwen](local-qwen.md) requires a configured worker and can lag
+  behind ingestion.
 
 ## Shared memory timeouts
 
@@ -120,10 +121,11 @@ LCM engine, the embedding worker, the macOS app or indexing.
 
 ### Optional Hermes overrides
 
-In the active profile's `config.yaml`, merge the two values under the
-existing sharing settings. Keep the profile, allowed platforms and project
-scope. This example allows 6 seconds for automatic recall and 20 seconds
-for each explicit search or fetch.
+In the active profile's `config.yaml` (normally `~/.hermes/config.yaml`),
+merge the relevant line under the existing sharing settings. Keep the
+profile, allowed platforms and project scope. This example allows 6 seconds
+for automatic recall and 20 seconds for each explicit search or fetch.
+Omit either line to keep its default.
 
 ```yaml
 plugins:
@@ -134,6 +136,10 @@ plugins:
           prompt_timeout_s: 6
           tool_timeout_s: 20
 ```
+
+Restart the Hermes clients you use. For a running gateway, wait for active
+turns to finish and run `hermes gateway restart`. Reopen Desktop or start a
+new CLI session as appropriate.
 
 If your Hermes version enforces `plugins.hook_callback_timeout`, allow
 enough time for the whole pre-LLM callback, including native context work.
@@ -159,6 +165,11 @@ to at least 5 seconds and at least one full second above the requested
 socket timeout, rounded up. For 6 seconds the generated limit is 7. A
 shorter outer limit can terminate the command before it returns.
 
+If you maintain the hook by hand, append `--prompt-timeout 6` to the
+existing Mnemonikon `UserPromptSubmit` command (or replace the old value).
+Set `"timeout": 7` on that command object unless it already allows more
+time. Leave `Stop` unchanged. Review the edited command in `/hooks`.
+
 For explicit tools, append `"--tool-timeout", "20"` to the existing
 `args` list under `[mcp_servers.Mnemonikon]` in `~/.codex/config.toml` or
 the equivalent file in `CODEX_HOME`. Preserve the existing Python flags,
@@ -169,6 +180,15 @@ server's table for a 20-second socket timeout. `startup_timeout_sec`
 only covers server startup. A full-profile server gives access to the
 whole archive. Do not add one just to adjust a project-scoped hook.
 
+For the [README's full-profile example](../README.md#1-enable-the-two-memory-tools),
+the updated line in the existing server table would be
+
+```toml
+args = ["-BS", "-m", "mnemonikon.memory_tools", "--profile", "personal", "--full-profile", "--tool-timeout", "20"]
+```
+
+Start a new Codex session after editing the server and check `/mcp`.
+
 ### Checking a slow lookup
 
 Verify the service profile and status, then try `mnemonikon_search` with
@@ -178,7 +198,9 @@ trust, project and speaker eligibility, and shared-word filtering before
 raising any limit. A timed-out prompt proceeds without the additional
 quotes. A timed-out explicit request can report `service_unavailable`.
 Retry after the service is responsive. A timeout alone does not establish
-that the archive lacks a matching conversation.
+that the archive lacks a matching conversation. After adjusting a limit,
+repeat the same lookup under comparable load. If it still fails, check
+the service and worker before extending the wait further.
 
 ## New Codex turns
 
@@ -269,7 +291,7 @@ review so later turns can still be delivered. A restart or crash between the two
 
 With this configuration, only newly verified CLI turns are shared. This mode copies selected
 protected text into the service, which builds its own indexes. It does
-not migrate historical Hermes rows or reuse the original E5 vectors across
+not migrate historical Hermes rows or reuse the original vectors across
 databases. The native Hermes tools still operate on the native LCM archive. No gateway
 restart, plugin replacement, historical transfer or trust grant happens
 automatically. To stop sharing, disable the plugin setting, remove the

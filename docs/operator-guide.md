@@ -135,7 +135,7 @@ Typical output:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.1.0 (15 tools)
+  ✓ mnemonikon v2.2.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

@@ -1,6 +1,6 @@
 # Mnemonikon
 
-[Mnemonikon v2.1.0](https://github.com/ben-wf/mnemonikon/releases/tag/v2.1.0) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
+[Mnemonikon v2.2.0](https://github.com/ben-wf/mnemonikon/releases/tag/v2.2.0) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
 
 Mnemonikon lets **Hermes and Codex remember conversations across apps on one Mac**.
 Ask Codex about a decision made in Hermes, then open the original message to
@@ -17,6 +17,10 @@ their sources. Codex keeps its own context management.
 | Keep Codex integration and the Mac app up to date | [Set up automatic updates](#automatic-updates-on-macos) for a dedicated runtime. |
 | Share one archive between both apps | [Install in Hermes](#install-in-hermes), [download the service](#get-the-source-files), then [prepare the archive](docs/ledger-migration.md) before starting the service and connecting Codex. |
 | Try sharing selected new turns with separate archives | Follow the [project-scoped setup](docs/local-adapters.md#project-scoped-hermes-cli). |
+
+In the [Mac app](macOS/README.md#using-the-app), click the menu bar icon
+for archive status and quick actions. While the menu is open, the icon
+changes to an upward chevron. Click it again or press Escape to close.
 
 **Decide who may read the archive first.** The examples use one private
 profile named `personal`. Full-profile tools can search across projects.
@@ -169,15 +173,15 @@ build use the same files. Choose **one** method. If you already have this
 release in place, reuse it. Keep the folder separate from the Hermes
 plugin installation so that updating Hermes cannot move the Codex tools.
 
-- **ZIP** — [download v2.1.0](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.1.0.zip),
+- **ZIP** — [download v2.2.0](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.2.0.zip),
   extract it and place the folder containing `__init__.py` at
-  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.1.0` to `mnemonikon`.
+  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.2.0` to `mnemonikon`.
 - **Git** — clone the tagged revision into a new directory.
 
 ```bash
 mkdir -p "$HOME/GitHub"
 cd "$HOME/GitHub"
-git clone --branch v2.1.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
+git clone --branch v2.2.0 https://github.com/ben-wf/mnemonikon.git mnemonikon
 ```
 
 For either method, run module commands from the **parent** of `mnemonikon`.
@@ -324,7 +328,7 @@ service. With separate archives the bridge copies eligible turns.
 
 ## Install in Codex
 
-Mnemonikon v2.1.0 ships a local MCP server and hooks. It has no
+Mnemonikon v2.2.0 ships a local MCP server and hooks. It has no
 [Codex plugin manifest](https://developers.openai.com/codex/plugins/build/),
 so `codex plugin add` cannot install this release. [Get the source files](#get-the-source-files)
 and [start the service](#start-the-local-service) first. Hermes is optional.
@@ -484,7 +488,7 @@ Codex itself, models, the Python environment and your archive stay in place.
    and a dedicated copy of the release at `~/.mnemonikon/runtime/mnemonikon`.
    Use Python 3.14 and the macOS command line tools. To manage the app,
    install it at `~/Applications/Mnemonikon.app` and keep Swift 6 available.
-2. For a new installation, extract the [release ZIP](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.1.0.zip)
+2. For a new installation, extract the [release ZIP](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.2.0.zip)
    there, renaming the extracted folder to `mnemonikon`. Use a clean copy
    with no Git metadata or local files. Back up any existing installation
    before changing paths. [Migration and verification](docs/mac-updates.md)
@@ -535,7 +539,7 @@ Check coverage by source in the macOS app.
 
 ## Hermes retrieval reference
 
-The base package reports **mnemonikon v2.1.0 (15 tools)**. Use the installed
+The base package reports **mnemonikon v2.2.0 (15 tools)**. Use the installed
 commit for build identity. The [tool reference](docs/retrieval-tools.md)
 describes the full arguments and optional features.
 

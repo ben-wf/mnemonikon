@@ -77,15 +77,13 @@ struct ClientTests {
         let groups = HitGroup.collect([quote, longer, original, original])
         precondition(groups.count == 2 && groups.first?.id == original.id)
         precondition(groups.first?.members.count == 3 && groups.last?.id == longer.id)
-        var tracking = MenuTracking()
-        precondition(tracking.begin(mouseDown: 1.0))
-        precondition(!tracking.begin(mouseDown: 1.5) && tracking.active)
-        tracking.end(at: 1.501)
-        precondition(!tracking.begin(mouseDown: 1.5) && !tracking.active)
-        precondition(tracking.begin(mouseDown: 1.502))
-        tracking.end(at: 2)
-        precondition(tracking.begin(mouseDown: nil))
-        tracking.end(at: 3)
+        for online in [false, true] {
+            let openIcon = StatusIcon(online: online, expanded: true)
+            precondition(openIcon == .expanded && openIcon.image?.isTemplate == true)
+            let closedIcon = StatusIcon(online: online, expanded: false)
+            precondition(closedIcon == (online ? .online : .offline))
+            precondition(closedIcon.image?.isTemplate == true)
+        }
         let suite = "mnemonikon-tests-" + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }

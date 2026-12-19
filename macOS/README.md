@@ -20,6 +20,8 @@ check for releases. Reopen a running app to load the installed version.
 
 ## Using the app
 
+- Click the menu bar icon to open the status menu. An upward chevron replaces the icon while the menu is open. Click again or press Escape to close it. The icon then shows the latest connection state, including any change that happened while the menu was open. This works from macOS 14 onward.
+
 - Open **Einstellungen** with **⌘,** or from the app menu or menu bar item. Choose **Dock und Menüleiste** (default), **Nur Dock** or **Nur Menüleiste**. At least one entry point stays available.
 - The app discovers profiles in `~/.mnemonikon`. Select **Profil** in **Einstellungen** to change the archive for this app. An explicit selection and the visibility mode persist locally. Changing profiles clears the search and results. An offline selection stays selected. A Hermes-only database without the shared service has no socket to connect to.
 - Press **⌘F**, enter a question or keywords and press Return. The field and source selector stay at the top. While you edit, the list, highlights and original still refer to the last submitted search.

@@ -2,6 +2,10 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.2.0 - 2026-12-19
+
+- Show an upward chevron while the Mac status menu is open. AppKit handles menu tracking. Closing the menu restores the current connection icon even if the service changed state in the meantime.
+
 ## v2.1.0 - 2026-12-18
 
 - Add opt-in signed release updates for the local service, Codex integration and Mac app. The updater waits for idle time, checks the archive and search, and restores the previous files if activation fails.

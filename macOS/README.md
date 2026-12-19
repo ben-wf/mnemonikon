@@ -4,7 +4,12 @@ This German-language SwiftUI app connects to a [running local Mnemonikon service
 
 ## Build and open
 
-Use macOS 14 or newer and Xcode or Command Line Tools with Swift 6. Update and restart the local profile service from the same revision before using the app. Older services lack the desktop search endpoints. Run from the repository root.
+Use one of the [three supported macOS releases](../README.md#macos-support)
+and Xcode or Command Line Tools with Swift 6. The deployment target in
+[build.sh](build.sh) and the minimum in [Info.plist](Info.plist) describe
+which systems can launch the binary. The support window can be narrower.
+
+Update and restart the local profile service from the same revision before using the app. Older services lack the desktop search endpoints. Run from the repository root.
 
 ```sh
 macOS/build.sh
@@ -20,7 +25,7 @@ check for releases. Reopen a running app to load the installed version.
 
 ## Using the app
 
-- Click the menu bar icon to open the status menu. An upward chevron replaces the icon while the menu is open. Click again or press Escape to close it. The icon then shows the latest connection state, including any change that happened while the menu was open. This works from macOS 14 onward.
+- Click the menu bar icon to open the status menu. An upward chevron replaces the icon while the menu is open. Click again or press Escape to close it. The icon then shows the latest connection state, including any change that happened while the menu was open.
 
 - Open **Einstellungen** with **⌘,** or from the app menu or menu bar item. Choose **Dock und Menüleiste** (default), **Nur Dock** or **Nur Menüleiste**. At least one entry point stays available.
 - The app discovers profiles in `~/.mnemonikon`. Select **Profil** in **Einstellungen** to change the archive for this app. An explicit selection and the visibility mode persist locally. Changing profiles clears the search and results. An offline selection stays selected. A Hermes-only database without the shared service has no socket to connect to.

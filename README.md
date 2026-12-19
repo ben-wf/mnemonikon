@@ -50,6 +50,18 @@ Repeated copies of a message appear once, and known Hermes process notices
 are skipped. This changes search results only. Existing references, message
 contents and stored vectors stay intact.
 
+### macOS support
+
+Mnemonikon supports the latest stable macOS major release and the two
+preceding major releases. As of December 2026, these are [macOS 27 Golden
+Gate, macOS 26 Tahoe and macOS 15 Sequoia](https://support.apple.com/en-us/109033).
+The list moves forward when Apple releases a new stable major version.
+
+The [Mac app](macOS/README.md) in v2.2.0 still targets macOS 14 at build
+time. It may run on Sonoma, but we no longer maintain compatibility with
+that release. [Local Qwen search](docs/local-qwen.md) also requires Apple
+silicon.
+
 ## Install in Hermes
 
 If another LCM plugin is active, [stop and back it up first](#migrate-from-hermes-lcm-ledger).
@@ -484,7 +496,8 @@ Codex watcher, hooks and MCP server** together. It can also rebuild and
 install the **Mac app**. Hermes has its [own update channel](#hermes-updates).
 Codex itself, models, the Python environment and your archive stay in place.
 
-1. Use one profile with both [LaunchAgents](#start-automatically-on-macos)
+1. On a [supported macOS version](#macos-support), use one profile with
+   both [LaunchAgents](#start-automatically-on-macos)
    and a dedicated copy of the release at `~/.mnemonikon/runtime/mnemonikon`.
    Use Python 3.14 and the macOS command line tools. To manage the app,
    install it at `~/Applications/Mnemonikon.app` and keep Swift 6 available.

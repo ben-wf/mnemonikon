@@ -127,6 +127,14 @@ database over new conversations.
 
 ## Release maintainers
 
+Review the [macOS support window](../README.md#macos-support) at each
+stable macOS major release. The v2.2.0 updater checks the installed
+Mnemonikon version, but does not check the Mac's OS version against the
+new app's deployment target. Before raising the target, ensure older
+updaters can safely decline the release. Otherwise mark the transition
+for manual review. Keep the Swift target and `LSMinimumSystemVersion`
+in sync.
+
 Review `update-contract.json` for every release. Set the applicable flag
 to true for archive migrations, dependency changes or configuration
 changes. Raise the minimum version for incompatible upgrades. Previous

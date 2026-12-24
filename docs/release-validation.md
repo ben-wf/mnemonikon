@@ -37,8 +37,8 @@ Full mode adds the whole test suite, the low-file-descriptor pytest pass, and th
 ## Mac coverage
 
 Pushes and pull requests run the Swift build, native client tests and Python
-suite on GitHub's macOS 26 Apple Silicon runner alongside the Linux Python
-suite. For releases, also run the suite on an Apple Silicon Mac,
+suite on GitHub's `macos-latest` runner alongside the Linux Python
+suite. The Mac build checks for arm64. For releases, also run the suite on an Apple Silicon Mac,
 including `macOS/build.sh` and `PYTHON=python3.14 macOS/test.sh`. The client
 tests use a disposable profile. They do not download Qwen weights.
 

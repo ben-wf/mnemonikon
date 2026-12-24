@@ -411,7 +411,10 @@ authorize an export. The service uses the admission ID as the turn ID and
 each native store ID as the item ID. Retries reuse these identities.
 A private SQLite queue stores the scan position, pending row keys and retry
 times. Incomplete pairs still waiting after a day are marked blocked for
-review. A host schema change may defer delivery. Check the gateway log for
+review. For a replay missing its own answer, the plugin can acknowledge
+an already delivered pair only after checking the original Desktop admission,
+message text, timestamps and both receipt hashes. A host schema change may
+defer delivery. Check the gateway log for
 `Mnemonikon Desktop reconciliation deferred` and the queue for blocked keys.
 Removing the setting and restarting restores hook-only delivery. Disabling
 `share_desktop` and restarting stops both paths.
@@ -423,8 +426,8 @@ rows without turn receipts cannot infer a reply from adjacency.
 The Hermes adapter checks the active foreground engine and the host's
 task-local user ID, platform, session ID and DM status. It rechecks before
 each tool call and before sharing committed rows. Missing context, cron,
-group chats, channels and other senders are denied. Older Hermes hosts
-without `bound_session_env` cannot enable gateway sharing. Full mode adds
+group chats, channels and other senders are denied. Gateway sharing requires
+`bound_session_env` and a bound primary agent. Full mode adds
 two schemas to the native engine. The original 15 tools remain unchanged.
 
 A full profile shares conversation text. Raw tools, private reasoning,

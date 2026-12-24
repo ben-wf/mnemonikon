@@ -44,7 +44,9 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.14"]
-        os: [ubuntu-latest, macos-latest]
+        os:
+          - ubuntu-latest
+          - ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-26-intel' }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

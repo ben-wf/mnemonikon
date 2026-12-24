@@ -224,12 +224,10 @@ Hermes host discovery/status mismatch, not an LCM storage or compaction failure.
 
 ### Startup log mentions `context-engine schemas` or `Path B fallback`
 
-This is expected on older Hermes hosts that do not advertise
-`context_engine_tool_handlers_receive_messages`, including Hermes Agent v0.16.
-LCM tools are still available through the context-engine schema/dispatch path
-(Path B). The plugin intentionally avoids standalone plugin-registry tool
-registration (Path A) on those hosts because Path A would shadow Path B and lose
-current-turn ingest.
+Hermes 1.1.0 dispatches LCM tools through the active context engine
+(Path B). The standalone registry does not forward the active messages.
+Registering the same tools there would prevent current-turn ingestion.
+Check the engine and toolset as described above.
 
 Healthy signals are the same as above: selected context engine `lcm`, all 15
 `lcm_*` tools in the live tool list, and `lcm_status` / `lcm_inspect` / `lcm_doctor` responding

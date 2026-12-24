@@ -34,6 +34,14 @@ scripts/validate_release.sh --full
 
 Full mode adds the whole test suite, the low-file-descriptor pytest pass, and the release stress tier. It is intentionally heavier and still avoids provider/network side effects.
 
+## Mac coverage
+
+Pushes to main run the Swift build, native client tests and Python suite on
+GitHub's macOS 26 Intel runner alongside Linux. Pull requests use the Apple
+Silicon runner. For releases, also run the suite on an Apple Silicon Mac,
+including `macOS/build.sh` and `PYTHON=python3.14 macOS/test.sh`. The client
+tests use a disposable profile. They do not download Qwen weights.
+
 ## Hermes 1.1 integration
 
 Use the Python 3.14 environment of an installed Hermes Agent 1.1.x and its

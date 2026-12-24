@@ -83,11 +83,15 @@ Hermes downloads its own copy from GitHub and tracks the default branch
 flag enables the plugin during installation. For a fixed release instead,
 see [pinning a release](docs/packaging.md#pin-a-release).
 
-Hermes treats this repository as a community source. In the tested
-installation, the security scan reported `CAUTION` and asked whether to
-continue. Review the findings and the [source](https://github.com/ben-wf/mnemonikon/tree/main)
+Hermes treats this repository as a community source. If the security scan
+reports `CAUTION`, review the findings and the [source](https://github.com/ben-wf/mnemonikon/tree/main)
 before accepting. A non-interactive install can stop here. If you decline
 or installation fails, leave the current context engine unchanged.
+
+When installing the pinned `v2.3.0` release, Hermes 1.1.0 flags a sentence
+in the bundled v2.0.0 release notes about the local archive. The wording
+has since been clarified on `main`. Check the file and line in your own
+scan report, as other findings may need separate review.
 
 After a successful installation, select the engine and check the active profile.
 

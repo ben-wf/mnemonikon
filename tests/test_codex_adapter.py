@@ -331,7 +331,11 @@ def test_prompt_timeout_only_changes_submit_handler(client, monkeypatch):
 
     default = handlers(None)
     custom = handlers(6.5)
-    assert default["UserPromptSubmit"] == default["Stop"] == custom["Stop"]
+    assert default["Stop"] == custom["Stop"]
+    assert default["UserPromptSubmit"]["command"] == default["Stop"]["command"]
+    assert custom["SessionStart"]["command"] == custom["UserPromptSubmit"]["command"]
+    assert len({entry["statusMessage"] for entry in default.values()}) == 3
+    assert all(entry["statusMessage"].startswith("Mnemonikon · ") for entry in default.values())
     assert default["Stop"]["timeout"] == 5
     assert "--prompt-timeout" not in default["Stop"]["command"]
     submit = custom["UserPromptSubmit"]

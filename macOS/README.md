@@ -4,7 +4,7 @@ This German-language SwiftUI app connects to a [running local Mnemonikon service
 
 ## Build and open
 
-Use one of the [three supported macOS releases](../README.md#macos-support)
+Use an Apple Silicon Mac with one of the [three supported macOS releases](../README.md#macos-support)
 and Xcode or Command Line Tools with Swift 6. The deployment target in
 [build.sh](build.sh) and the minimum in [Info.plist](Info.plist) describe
 which systems can launch the binary. The support window can be narrower.
@@ -16,7 +16,7 @@ macOS/build.sh
 open macOS/build/Mnemonikon.app
 ```
 
-The build produces a locally signed app for the Mac's architecture. To keep it, drag it to Applications in your home folder. Quit an older copy before replacing it. This build has no Developer ID signature, notarization or login item.
+The build produces a locally signed app. We test and support Apple Silicon only. To keep it, drag it to Applications in your home folder. Quit an older copy before replacing it. This build has no Developer ID signature, notarization or login item.
 
 For [automatic updates](../README.md#automatic-updates-on-macos), enable the
 local updater with `--app`. It builds the app from a verified release tag

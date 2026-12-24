@@ -19,11 +19,11 @@ Hermes 1.1.0 requires a full commit ID for `--ref`. Resolve the annotated
 tag to the commit it points to. Pinned installations skip automatic updates.
 
 ```bash
-release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.5.0^{}') &&
+release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.5.1^{}') &&
   hermes plugins install ben-wf/mnemonikon --ref "${release%%[[:space:]]*}" --enable
 ```
 
-Review the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.5.0)
+Review the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.5.1)
 and any scan findings before accepting. Follow the [Hermes setup steps](../README.md#install-in-hermes)
 to select the engine and check the installation.
 

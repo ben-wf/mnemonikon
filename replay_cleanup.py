@@ -1,4 +1,4 @@
-"""One-off, copy-only repair of packed Hermes compaction replays."""
+"""Rehearse a packed Hermes replay repair or apply the exact reviewed plan."""
 
 import argparse
 from bisect import bisect_right
@@ -102,8 +102,22 @@ def _check(db, sql):
         raise ValueError("archive invariant failed")
 
 
-def _repair_copy(db):
-    """Caller owns an isolated snapshot. One transaction, no in-place CLI mode."""
+def _plan_digest(db):
+    # Bind approval to the archive and both full versions of every message.
+    identity = db.execute("SELECT value FROM metadata WHERE key='mnemonikon_archive_id'").fetchone()
+    if not identity or not identity[0]:
+        raise ValueError("missing archive identity")
+    h = hashlib.sha256(_digest("replay-v1", identity[0]))
+    for row in db.execute("""SELECT a.*, b.*, EXISTS(
+            SELECT 1 FROM mnemonikon_history WHERE store_id=d.old_id)
+            FROM copies d JOIN lcm_message_rows a ON a.store_id=d.old_id
+            JOIN lcm_message_rows b ON b.store_id=d.target ORDER BY d.old_id"""):
+        h.update(_digest(*row))
+    return h.hexdigest()
+
+
+def _repair_copy(db, *, expected=None, backup_version=None):
+    """Repair a private copy by default. In-place mode verifies the preview inside the write lock."""
     if not is_packed(db) or not unified(db):
         raise ValueError("requires a packed unified archive")
     counts = Counter()
@@ -111,6 +125,8 @@ def _repair_copy(db):
     db.execute("PRAGMA temp_store=MEMORY")
     with db:
         db.execute("BEGIN IMMEDIATE")
+        if expected is not None and db.execute("PRAGMA data_version").fetchone() != backup_version:
+            raise ValueError("archive changed during backup, retry with writers paused")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         if "lcm_embedding_backfill_inflight" in tables:
             _check(db, "SELECT 1 FROM lcm_embedding_backfill_inflight LIMIT 1")
@@ -119,7 +135,12 @@ def _repair_copy(db):
         db.executemany("INSERT INTO copies VALUES (?,?)", _plan(db, counts))
         counts["rows"] = db.execute("SELECT count(*) FROM copies").fetchone()[0]
         if not counts["rows"]:
+            if expected is not None:
+                raise ValueError("no matching replay plan")
             return dict(counts)
+        digest = _plan_digest(db)
+        if expected is not None and digest != expected:
+            raise ValueError("replay plan changed, repeat the rehearsal")
         _check(db, """SELECT 1 FROM copies a JOIN copies b ON a.target=b.old_id""")
         _check(db, """SELECT 1 FROM copies d JOIN lcm_message_rows a ON a.store_id=d.old_id
             JOIN lcm_message_rows b ON b.store_id=d.target WHERE
@@ -160,24 +181,51 @@ def _repair_copy(db):
                 SELECT 1 FROM mnemonikon_history WHERE store_id=r.target) LIMIT 1""")
         _check(db, "PRAGMA foreign_key_check")
         db.execute("INSERT INTO messages_fts(messages_fts,rank) VALUES('integrity-check',1)")
-    return dict(counts)
+    return dict(counts, plan=digest)
+
+
+def _run(source, output, apply=None):
+    if output.parent.stat().st_mode & 0o077 or output.parent.stat().st_uid != os.getuid():
+        raise ValueError("output directory must be private")
+    mode = "rw" if apply is not None else "ro"
+    if apply is not None:
+        if len(apply) != 64 or any(c not in "0123456789abcdef" for c in apply):
+            raise ValueError("expected the plan digest from a successful rehearsal")
+        if source.is_symlink() or source.name != "lcm.db":
+            raise ValueError("expected the profile lcm.db")
+        from .unified import check_profile
+        check_profile(source.absolute().parent, (source.parent / "archive-id").read_text().strip())
+    with closing(sqlite3.connect(source.absolute().as_uri() + "?mode=" + mode, uri=True)) as src:
+        if not is_packed(src) or not unified(src):
+            raise ValueError("requires a packed unified archive")
+        if src.execute("SELECT 1 FROM sqlite_schema WHERE name='mnemonikon_replays'").fetchone():
+            raise ValueError("archive already repaired")
+        version = src.execute("PRAGMA data_version").fetchone()
+        os.close(os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        with closing(sqlite3.connect(output)) as dest:
+            src.backup(dest, pages=2048)
+            if apply is None:
+                result = _repair_copy(dest)
+            if dest.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise ValueError("invalid output")
+        if apply is not None:
+            src.execute("PRAGMA synchronous=FULL")
+            result = _repair_copy(src, expected=apply, backup_version=version)
+        return dict(result, applied=apply is not None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path, help="new file inside a private directory")
+    parser.add_argument("--apply", metavar="PLAN",
+                        help="modify the source only for this rehearsed plan. Output becomes the pre-repair backup")
     args = parser.parse_args()
-    if args.output.parent.stat().st_mode & 0o077:
-        parser.error("output directory must be private")
-    with closing(sqlite3.connect(args.source.absolute().as_uri() + "?mode=ro", uri=True)) as src:
-        os.close(os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        with closing(sqlite3.connect(args.output)) as dest:
-            src.backup(dest, pages=2048)
-            result = _repair_copy(dest)
-            if dest.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                raise ValueError("invalid output")
-            print(json.dumps(result, sort_keys=True))
+    try:
+        result = _run(args.source, args.output, args.apply)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, sort_keys=True))
 
 
 if __name__ == "__main__":

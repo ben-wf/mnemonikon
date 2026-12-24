@@ -2,6 +2,12 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.5.1 - 2026-12-24
+
+- Apply a reviewed replay plan with a verified pre-repair backup and transaction checks. Routine updates leave history untouched.
+- Identify the three Codex hooks with distinct status messages. Document managed and manual upgrades and when to review hook trust again.
+- Support Apple Silicon for the Mac client and local Qwen integration. Run macOS CI on Arm.
+
 ## v2.5.0 - 2026-12-24
 
 - Require Hermes Agent 1.1.x for the plugin. Use the bundled context SDK, require a bound primary owner for interactive exchange and remove older compressor compatibility code.

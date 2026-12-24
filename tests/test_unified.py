@@ -199,7 +199,7 @@ def test_inventory_counts_shared_messages_and_retains_historical_tool_vectors(pr
 
 
 def test_replay_repair_keeps_original_references_and_retirement(profile):
-    from hermes_lcm.replay_cleanup import _repair_copy
+    from hermes_lcm.replay_cleanup import _repair_copy, _run
 
     directory, _, codex = profile
     with closing(sqlite3.connect(directory / "lcm.db")) as db, db:
@@ -216,10 +216,26 @@ def test_replay_repair_keeps_original_references_and_retirement(profile):
         items = ArchiveItems(core, ledger_history=True)
         old = items._reference(core.message(key - 3))
         original = items.fetch(ref=old)
-    with closing(sqlite3.connect(directory / "lcm.db")) as db:
-        assert _repair_copy(db)["rows"] == 4
-        with pytest.raises(ValueError):
-            _repair_copy(db)
+    path = directory / "lcm.db"
+    work = directory / "private"
+    work.mkdir(mode=0o700)
+    trial = _run(path, work / "trial.db")
+    assert trial["rows"] == 4 and not trial["applied"]
+    with pytest.raises(FileExistsError):
+        _run(path, work / "trial.db", trial["plan"])
+    with pytest.raises(ValueError, match="plan changed"):
+        _run(path, work / "rejected.db", "0" * 64)
+    with closing(sqlite3.connect(path)) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='mnemonikon_replays'").fetchone()
+        with pytest.raises(ValueError, match="changed during backup"):
+            _repair_copy(db, expected=trial["plan"], backup_version=(-1,))
+    done = _run(path, work / "backup.db", trial["plan"])
+    assert done == dict(trial, applied=True)
+    with closing(sqlite3.connect(work / "backup.db")) as backup:
+        assert backup.execute("SELECT count(*) FROM messages WHERE session_id='sample'").fetchone()[0] == 8
+    with pytest.raises(ValueError, match="already repaired"):
+        _run(path, work / "second.db", trial["plan"])
+    assert not (work / "second.db").exists()
     with MemoryCore(directory) as core:
         items = ArchiveItems(core, ledger_history=True)
         assert items.fetch(ref=old) == original

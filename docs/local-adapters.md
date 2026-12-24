@@ -7,6 +7,12 @@ histories and a temporary Codex home. For Hermes, [install the matching
 plugin](../README.md#install-in-hermes) in the chosen profile.
 The installed plugin and the service files are updated separately.
 
+For upgrades, follow [the managed or manual Codex update procedure](../README.md#update-mnemonikon-in-codex).
+The generated commands use a separate `statusMessage` for prompt recall,
+compact recovery and delivery. Codex 0.180.0 reports this field in
+`hooks/list`. It ignores a separate `name` on command hooks. Check all
+three entries in `/hooks` after changing their labels.
+
 ## Decide what to share
 
 One service profile is one trusted collection. Use a separate profile for

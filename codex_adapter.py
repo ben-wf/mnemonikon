@@ -267,8 +267,12 @@ def render(client, projects, executable, *, agent, interval=0, prompt_timeout=No
     # Leave room for interpreter startup and writing the response.
     seconds = PROMPT_TIMEOUT_S if prompt_timeout is None else prompt_timeout
     submit["timeout"] = max(5, math.ceil(seconds) + 1)
-    hooks = {"UserPromptSubmit": [{"hooks": [submit]}], "Stop": [{"hooks": [stop]}]}
-    hooks["SessionStart"] = [{"matcher": "^compact$", "hooks": [submit]}]
+    hooks = {
+        "UserPromptSubmit": [{"hooks": [dict(submit, statusMessage="Mnemonikon · Recall memories")]}],
+        "SessionStart": [{"matcher": "^compact$", "hooks": [
+            dict(submit, statusMessage="Mnemonikon · Restore after compaction")]}],
+        "Stop": [{"hooks": [dict(stop, statusMessage="Mnemonikon · Queue completed turn")]}],
+    }
     return json.dumps({"hooks": hooks}, indent=2).encode() + b"\n"
 
 

@@ -44,7 +44,7 @@ body:
     attributes:
       label: Version and branch
       description: mnemonikon version, branch, commit, or release tag.
-      placeholder: v2.5.0, main, or commit SHA
+      placeholder: v2.5.1, main, or commit SHA
     validations:
       required: true
 

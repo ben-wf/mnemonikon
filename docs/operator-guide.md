@@ -77,9 +77,12 @@ background review cannot gain access by inheriting a foreground session.
 
 ## Repair a copy
 
-For a packed, unified profile, run this from the parent of the release directory
-with `PROFILE` set to the absolute profile directory. Allow space for a full
-backup and the SQLite journal. This can take several minutes.
+After Ledger migration or upgrading from 2.4 or earlier, check a packed,
+unified profile once. Use version 2.5.1 or later for this tool. Run from
+the parent of the release directory with `PROFILE` set to the absolute
+profile directory containing `archive-id` and `lcm.db`. Allow space for
+two database copies, the external payloads and SQLite journals. Each
+pass can take several minutes. Use a private local volume outside cloud sync.
 
 ```bash
 work=$(mktemp -d)
@@ -99,8 +102,52 @@ summary inputs and protected cursors block a removal. The retained rows must
 cover the active embedding spans. The report counts candidate rows, accepted
 blocks, removed rows and removed chunks. A citation map preserves old IDs
 and observation times until the target is deleted. This format needs readers
-from v2.5.0 onward. Do not apply a second pass or swap a live database.
-Changes made since the snapshot would be lost.
+from v2.5.0 onward. Never swap in a trial database. Changes made since the
+snapshot would be lost.
+
+### Apply the reviewed plan
+
+1. Stop if `rows` is zero or if a previous repair is detected. Otherwise
+   review the totals and retain the `plan` value from the successful preview.
+   Confirm that all readers, including the independent Hermes plugin, can
+   resolve old citations. Update and restart any process still using code
+   from before 2.5.0.
+2. Finish active turns and allow delivery and embedding queues to drain.
+   Pause writers, including Hermes, the watcher and service. Close the app.
+   Keep the preview until verification. Use a new private backup directory
+   outside the profile. Save its `archive-id` and the matching external files.
+3. In the same shell, copy the reported plan into `PLAN`. Run each step only
+   if the preceding step succeeded.
+
+```bash
+umask 077
+backup=$(mktemp -d "$HOME/mnemonikon-backup.XXXXXXXX")
+cp "$PROFILE/archive-id" "$backup/"
+if [ -d "$PROFILE/lcm-large-outputs" ]; then
+  cp -Rp "$PROFILE/lcm-large-outputs" "$backup/"
+fi
+PLAN='paste the 64-character plan from the preview'
+python3.14 -BS -m mnemonikon.replay_cleanup "$PROFILE/lcm.db" "$backup/lcm.db" --apply "$PLAN"
+```
+
+With `--apply`, the second path receives a **pre-repair backup** using
+SQLite's online backup API. The command refuses existing output files and
+checks the backup. It recomputes the plan under the write lock. Changes
+during backup or a different plan abort the operation. Only a matching
+plan can commit. A failed operation may leave an incomplete output file.
+Investigate the error before rerunning with fresh paths. A successful
+repair cannot be applied a second time.
+
+4. Verify `applied: true`, the identical plan and the same removed row count.
+   Restart the service, watcher and Hermes with their original profile options.
+   Check the [service status](../README.md#start-the-local-service), compare
+   message and FTS counts and verify an old citation with `mnemonikon_fetch`.
+   Confirm that a new turn is delivered. Space freed inside SQLite can be
+   reused without the database file shrinking.
+5. Protect both copies as private chat history. If a rollback is necessary,
+   stop all writers, preserve the current database with its WAL and external
+   files, and reconcile later turns and deletions before restoring a complete
+   backup. Remove temporary copies once verification is complete.
 
 ## Update
 
@@ -191,7 +238,7 @@ Example from hosts that include the engine tools in the plugin count:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.5.0 (15 tools)
+  ✓ mnemonikon v2.5.1 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

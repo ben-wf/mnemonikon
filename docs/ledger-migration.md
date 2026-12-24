@@ -10,6 +10,10 @@ assistant rows** with every client of this profile. That includes older gateway
 sessions. A historical archive lacks the admission records needed to reconstruct
 today's sharing policy. Tool output and summaries remain available to native LCM.
 
+Once the shared profile has passed the migration checks, [preview historical
+duplicates](../README.md#check-for-historical-duplicates) before discarding
+the migration backup. The migration itself retains the original rows.
+
 ## 1. Check the starting point
 
 - Use Python 3.14 and the [release source files](../README.md#get-the-source-files)

@@ -8,13 +8,21 @@ or install packages to make an assurance tool pass.
 
 The authoritative, versioned contract is
 [`dependency-contract.json`](../dependency-contract.json). Contract version
-`1.0.17` supports:
+`1.0.18` supports:
 
 - Hermes Agent `>=0.23.4,<1.2`
 - Python 3.14 on Linux and macOS (the CI matrix)
 - the required `agent` host API
 - explicitly listed compatibility-path and optional feature imports, with the
   imported API each host-resolved version must provide
+
+On Hermes 1.1.x, the engine imports `hermes_sdk.context.ContextEngine`.
+Older hosts supply `agent.context_engine.ContextEngine`. No separate SDK
+installation is needed. The SDK migration is partial. Registration still
+uses `register(ctx)` for the scoped profile, gateway and shared-access
+integrations. The stricter SDK-only validator will flag these dependencies.
+The host provides frozen snapshots directly. Its two internal snapshot
+builders are exercised in the integration test only.
 
 The Hermes-LCM maintainers own contract updates. Increment the contract version
 and review the boundary whenever a scanned runtime import, supported Python or

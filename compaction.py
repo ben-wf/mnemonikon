@@ -372,13 +372,21 @@ class CompactionMixin:
                  focus_topic: Optional[str] = None,
                  force: bool = False) -> List[Dict[str, Any]]:
         """Run compaction and leave a terminal public status on every failure."""
+        self._compaction_source = None
         try:
-            return self._compress_impl(
+            result = self._compress_impl(
                 messages,
                 current_tokens=current_tokens,
                 focus_topic=focus_topic,
                 force=force,
             )
+            # A host may flush the original input after compress() has already
+            # moved the active cursor to the shorter result. Remember only a
+            # proof of the input actually ingested, never the cleartext.
+            source = self._compaction_source
+            if source and result and len(result) < source.size:
+                self._compaction_replay = (source, self._history_proof(result))
+            return result
         except sqlite3.DatabaseError as exc:
             logger.error(
                 "LCM DatabaseError during compaction: %s. Falling back to bypassed context management to keep session alive.",
@@ -467,6 +475,8 @@ class CompactionMixin:
         # replay-safe view so quarantined assistant loops do not enter summaries
         # or provider context after the durable row has been written.
         working_messages = self._ingest_messages(messages)
+        if self._ingest_cursor == len(messages) and self._session_id:
+            self._compaction_source = self._history_proof(messages)
         ingest_cleanup_changed_active_context = working_messages != messages
         cleanup_only_due_to_boundary_cooldown = bool(
             self._preflight_cleanup_only_due_to_boundary_cooldown

@@ -592,6 +592,9 @@ class AuxiliarySessionMixin:
         if include_explicit and explicit:
             return explicit
         target_session_id = str(session_id or kwargs.get("session_id") or "")
+        owner = self._host_auxiliary(target_session_id)
+        if owner and owner.parent_session_id:
+            return owner.parent_session_id
         if include_explicit and target_session_id:
             explicit_parent = str(
                 explicit_subagent_lineage(target_session_id).get("parent_session_id") or ""
@@ -663,6 +666,8 @@ class AuxiliarySessionMixin:
         foreground branches can also carry parent ids before their state.db row
         is visible to the plugin.
         """
+        if self._host_auxiliary(session_id):
+            return True
         if not session_id or session_id == parent_session_id:
             return False
         known_auxiliary_ids = self._known_auxiliary_lineage_session_ids()

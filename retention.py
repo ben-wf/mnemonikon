@@ -95,6 +95,11 @@ def purge(db, source, ids, *, native=False, history=False):
     cursor = db.execute(nodes)
     while batch := cursor.fetchmany(256):
         VectorStore.purge_embedding_batch_on_connection(db, [r[0] for r in batch])
+    if "metadata" in tables:
+        db.execute(f"""DELETE FROM metadata WHERE key IN (
+            SELECT 'compaction_replay_v1:' || id FROM retire_sessions
+            UNION SELECT 'compaction_replay_v1:' || session_id FROM summary_nodes
+            WHERE node_id IN ({nodes}))""")
     db.execute(f"DELETE FROM summary_nodes WHERE node_id IN ({nodes})")
     if "lcm_lifecycle_state" in tables:
         for col in ("current", "last_finalized"):

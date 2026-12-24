@@ -55,6 +55,16 @@ def test_unapproved_prevents_both_directions(exchange, monkeypatch, changes):
     assert not (bridge.client.home / "pending").exists()
 
 
+def test_nonprimary_host_rejects_shared_turn(exchange, monkeypatch):
+    engine, bridge, payload = exchange
+    engine._host_primary = lambda sid: False
+    for client in (bridge.client, bridge.prompt_client, bridge.tool_client):
+        monkeypatch.setattr(client, "request", lambda *a, **k: pytest.fail("unexpected request"))
+    assert bridge.before(engine, payload, {}) == {}
+    assert not bridge.started
+    assert "shared_history_unavailable" in bridge.tool(engine, "mnemonikon_search", {})
+
+
 def test_offline_then_recover_and_no_duplicate_post(exchange, monkeypatch):
     engine, bridge, payload = exchange
     bridge.before(engine, payload, {})

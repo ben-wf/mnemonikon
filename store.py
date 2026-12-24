@@ -711,6 +711,7 @@ class MessageStore:
                 f"DELETE FROM {self._message_table} WHERE session_id = ?",
                 (session_id,),
             )
+            self._conn.execute("DELETE FROM metadata WHERE key=?", ("compaction_replay_v1:" + session_id,))
             self._conn.commit()
             deleted = cur.rowcount if cur.rowcount is not None else 0
             return deleted

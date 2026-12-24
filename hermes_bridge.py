@@ -162,6 +162,9 @@ class HermesBridge:
         self.lock = threading.Lock()
 
     def _allowed(self, engine):
+        primary = getattr(engine, "_host_primary", None)
+        if primary is not None and not primary(engine.bound_session_id):
+            return False
         if (engine._store is not self.store or not engine.bound_session_id
                 or engine.bound_session_id != engine.current_session_id or engine.side_channel_active
                 or engine.current_session_ignored or engine.current_session_stateless):

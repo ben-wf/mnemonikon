@@ -21,9 +21,9 @@ review the source first and run the following in a fresh shell.
 umask 077
 mkdir -p "$HOME/.mnemonikon/runtime"
 cd "$HOME/.mnemonikon/runtime"
-test ! -e mnemonikon && test ! -e mnemonikon-2.3.0 &&
-  /usr/bin/ditto -x -k "$HOME/Downloads/mnemonikon-2.3.0.zip" . &&
-  mv mnemonikon-2.3.0 mnemonikon
+test ! -e mnemonikon && test ! -e mnemonikon-2.4.0 &&
+  /usr/bin/ditto -x -k "$HOME/Downloads/mnemonikon-2.4.0.zip" . &&
+  mv mnemonikon-2.4.0 mnemonikon
 ```
 
 For an existing checkout, keep it intact. Prepare a clean release copy
@@ -55,8 +55,8 @@ key fingerprint is `SHA256:WPRsStXULNtuMcxuwU5dIR5ZeV8rPNPZfrWzdCrsY8Y`.
 ```bash
 signers=$(mktemp)
 printf '%s\n' 'mnemonikon ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdavwq1bqB8bOPGNzPw9hKF6lTiiVtpjRitaZQu7KBf' > "$signers"
-git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v2.3.0
-git rev-parse HEAD 'v2.3.0^{commit}'
+git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v2.4.0
+git rev-parse HEAD 'v2.4.0^{commit}'
 git status --short
 ```
 
@@ -128,7 +128,7 @@ database over new conversations.
 ## Release maintainers
 
 Review the [macOS support window](../README.md#macos-support) at each
-stable macOS major release. The v2.3.0 updater checks the installed
+stable macOS major release. The v2.4.0 updater checks the installed
 Mnemonikon version, but does not check the Mac's OS version against the
 new app's deployment target. Before raising the target, ensure older
 updaters can safely decline the release. Otherwise mark the transition

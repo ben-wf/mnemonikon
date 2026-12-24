@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "1.0.17",
+  "contract_version": "1.0.18",
   "boundary": "host-owned",
   "imported_api_validation": "observed-coverage-only",
   "description": "Hermes-LCM is a source-installed Hermes Agent plugin. Hermes Agent owns the Python environment and dependency resolution; the plugin declares the host and optional feature imports it consumes without creating a second package installer or lock.",
@@ -87,6 +87,20 @@
         "hermes_cli.plugins_settings.plugin_settings_fields",
         "hermes_cli.profiles.current_profile_name",
         "hermes_cli.web_server._require_token"
+      ]
+    },
+    "hermes_sdk": {
+      "distribution": "hermes-agent",
+      "availability": "optional",
+      "scope": "Public context engine contract and event types",
+      "version_policy": "Bundled with Hermes 1.1.x. Older hosts use agent.context_engine.ContextEngine.",
+      "imported_api": [
+        "hermes_sdk.context.ContextEngine",
+        "hermes_sdk.context.CompactionStarted",
+        "hermes_sdk.context.CompactionEnded",
+        "hermes_sdk.context.ContextOwner",
+        "hermes_sdk.context.EngineHost",
+        "hermes_sdk.context.TurnSnapshot"
       ]
     },
     "huggingface_hub": {

@@ -46,6 +46,35 @@ context:
 
 Restart Hermes after changing plugin or context-engine config.
 
+## Hermes context events
+
+Starting with Mnemonikon 2.4.0, the engine recognizes both the original
+transcript that Hermes flushes during compaction and the shorter history
+that resumes afterwards. It compares ordered prefixes within one session
+and checks the archive position before skipping previously ingested rows.
+When Hermes confirms the replacement, Mnemonikon can save a checkpoint
+in the existing metadata table. This records a digest, the archive
+position, prefix length and positions of previously assigned IDs. It
+contains no message body or message ID. A new agent verifies the prefix
+and any subsequent rows before resuming. Session retirement removes the
+checkpoint. Hosts without these events use the in-memory comparison.
+Repeating a question in a later turn still creates a new record. These
+checks do not rewrite older rows or change existing message references.
+
+On hosts with context events (Hermes 1.0.8 and 1.1.x), `lcm_status`
+includes `host_context`. Its fields appear when observed by the active
+engine. `turn` can be `completed`, `interrupted` or `failed`. `messages`
+counts rows in that snapshot. `compaction` can be `pending`, `committed`
+or `rolled_back`. This last field describes whether Hermes accepted the
+replacement history. A generated summary alone cannot establish that.
+These observations are local to the agent and do not certify delivery
+to the shared profile. A missing event leaves no new observation.
+
+Hermes supplies read-only messages and usage. Mnemonikon keeps only the
+outcome and count from turn snapshots. The existing per-turn hook, sender
+checks and delivery receipts still govern shared history. A subagent or
+background review cannot gain access by inheriting a foreground session.
+
 ## Update
 
 Check the source with `hermes plugins list --enabled --no-bundled`.
@@ -135,7 +164,7 @@ Example from hosts that include the engine tools in the plugin count:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.3.0 (15 tools)
+  ✓ mnemonikon v2.4.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

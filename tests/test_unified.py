@@ -87,7 +87,9 @@ def test_bound_readers_and_retirement(tmp_path, profile):
                 state.executescript("CREATE TABLE state_meta(key,value); CREATE TABLE sessions(id);")
                 state.execute("INSERT INTO state_meta VALUES(?,?)", ("gateway.retired_session.v1.one",
                               json.dumps({"own": True, "retired_at": 1})))
+            store.write_metadata_json(["compaction_replay_v1:one"], "[0,3,[],\"test\"]")
             assert reconcile(directory, "hermes", tmp_path) == 2
+            assert store.read_metadata_json("compaction_replay_v1:one") is None
             assert reconcile(directory, "hermes", tmp_path) == 0
             assert items.fetch(ref=codex)["content"] == "Sonnenwind"
             with pytest.raises(ItemError, match="thread_deleted"):

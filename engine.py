@@ -20,7 +20,12 @@ from weakref import WeakValueDictionary
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from agent.context_engine import ContextEngine
+try:
+    from hermes_sdk.context import ContextEngine
+except ModuleNotFoundError as exc:
+    if exc.name not in {"hermes_sdk", "hermes_sdk.context"}:
+        raise
+    from agent.context_engine import ContextEngine
 
 from .codex_routing import (
     _codex_oauth_context_cap,
@@ -28,6 +33,7 @@ from .codex_routing import (
 )
 from .config import LCMConfig
 from .core import ArchiveStorage
+from .host_context import HistoryProof, HostContextMixin
 from .dag import SummaryDAG, SummaryNode
 from .diagnostics import _enforce_state_db_containment
 from .engine_registry import (
@@ -368,7 +374,7 @@ def _normalize_total_compactions(value: Any) -> int:
     return value
 
 
-class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessionMixin, PlaceholderLedgerMixin, BypassMixin, ContextEngine):
+class LCMEngine(HostContextMixin, CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessionMixin, PlaceholderLedgerMixin, BypassMixin, ContextEngine):
     """Lossless Context Management engine.
 
     Automatic LCM compaction is routine background maintenance. Hosts that
@@ -473,6 +479,8 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         # gateway restart reconcile it against the durable store on the
         # next ingest.
         self._ingest_head = 0
+        self._compaction_replay = None
+        self._resume_after_bind = False
         self._ingest_cursor: int = 0
         self._ingest_cursor_needs_reconcile = False
         self._last_ingest_reconciliation: Dict[str, Any] = {
@@ -771,6 +779,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
 
     def _reset_profile_runtime_state(self) -> None:
         """Clear process-local session state that cannot cross profile homes."""
+        self._host_turn = self._host_commit = self._host_attempt = None
         if self._adaptive_retrieval is not None:
             self._adaptive_retrieval.clear()
         self._unregister_active_engine_binding()
@@ -2596,11 +2605,25 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
                 self._last_compacted_store_id = state.current_frontier_store_id
         self._clear_pending_reset_boundary()
         self._compression_boundary_ingest_pending = can_reassign
+        # A verified rotation may carry only the replacement (never the
+        # original history) into an empty successor. Preserve the old row IDs.
+        if self._compaction_replay:
+            replacement = self._compaction_replay[-1]
+            self._compaction_replay = None
+            if (can_reassign and previous_session_id == source_session_id == old_session_id
+                    and replacement.session_id == source_session_id
+                    and self._store.session_head(session_id) == 0
+                    and self._store.session_head(source_session_id) == replacement.head):
+                self._compaction_replay = (replacement._replace(session_id=session_id, head=0),)
         self._compression_boundary_active_placeholder_digest_budget = boundary_placeholder_budget
         self._compression_boundary_active_placeholder_digest_ordinals = boundary_placeholder_ordinals
         self._log_session_filter_diagnostics()
 
     def on_session_start(self, session_id: str, **kwargs) -> None:
+        if session_id != self._session_id:
+            self._host_turn = self._host_commit = None
+            if kwargs.get("boundary_reason") != "compression":
+                self._host_attempt = None
         if "hermes_home" in kwargs:
             self._rebind_storage_for_home(str(kwargs.get("hermes_home") or ""))
 
@@ -3580,6 +3603,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             raise
 
     def on_session_reset(self) -> None:
+        self._host_turn = self._host_commit = self._host_attempt = None
         if self._host_fallback_compressor is not None:
             compressor = self._host_fallback_compressor
             on_session_reset = getattr(compressor, "on_session_reset", None)
@@ -3909,6 +3933,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
 
     def get_status(self) -> Dict[str, Any]:
         status = super().get_status()
+        status["host_context"] = self._host_status()
         status.update({
             "compression_count": self.compression_count,
             "last_prompt_tokens": self.last_prompt_tokens,
@@ -4174,6 +4199,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
 
     def _schedule_ingest_cursor_reconciliation(self) -> None:
         """Mark existing-session rebinds for cursor repair on next ingest."""
+        self._resume_after_bind = True
         self._ingest_cursor_needs_reconcile = False
         if not self._session_id or self._session_ignored or self._session_stateless:
             return
@@ -4551,6 +4577,34 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             redacted_replay_messages.append(redacted_message)
         return redacted_replay_messages
 
+    def _history_proof(self, messages, uid_positions=None):
+        digest = hashlib.sha256()
+        # Hermes assigns IDs to generated summary rows during publication.
+        # Compare every ID that existed before publication, not newly minted IDs.
+        if uid_positions is None:
+            uid_positions = frozenset(i for i, row in enumerate(messages) if row.get("message_uid"))
+        for i, row in enumerate(messages):
+            digest.update(self._lcm_bypass_message_fingerprint(row).encode("ascii"))
+            if i in uid_positions:
+                digest.update(json.dumps(row.get("message_uid"), default=str).encode("ascii"))
+        return HistoryProof(self._session_id, self._ingest_head, len(messages), uid_positions, digest.digest())
+
+    def _match_compaction_history(self, messages):
+        # Hermes flushes the old transcript, then resumes from the replacement.
+        # A concurrent append, a different session or edited prefix invalidates
+        # this shortcut. Compare ordered prefixes, never drop repeated text.
+        if self._compaction_replay is None:
+            return
+        for proof in self._compaction_replay:
+            sid, head, size, positions, _ = proof
+            if (self._session_id == sid and self._ingest_head == head and len(messages) >= size
+                    and self._history_proof(messages[:size], positions) == proof):
+                self._ingest_cursor = size
+                self._ingest_cursor_needs_reconcile = False
+                return
+        self._compaction_replay = None
+        self._ingest_cursor_needs_reconcile = True
+
     def _ingest_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not self._session_id or self._session_ignored or self._session_stateless:
             return self._redact_active_replay_messages(messages)
@@ -4568,6 +4622,12 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             if head != self._ingest_head:
                 self._ingest_cursor_needs_reconcile = True
             self._ingest_head = head
+            if self._compaction_replay:
+                self._match_compaction_history(messages)
+            elif self._resume_after_bind and messages:
+                self._resume_replacement(messages)
+            if messages:
+                self._resume_after_bind = False
             return self._ingest_locked(messages)
 
     def _ingest_locked(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -4965,6 +5025,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
             conversation_id=self._conversation_id,
         )
         self._ingest_head = inserted_ids[-1]
+        self._compaction_replay = None
         # Rollup staleness is driven by summary-node PUBLICATION
         # (_invalidate_rollups_for_published_node at every add_node site), not by
         # raw ingest: marking a period stale before its covering summary exists

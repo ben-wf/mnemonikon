@@ -6512,6 +6512,7 @@ def lcm_status(args: Dict[str, Any], **kwargs) -> str:
             "total_compactions_scope", "current_conversation"
         ),
         "last_compression_status": full_status.get("last_compression_status", "idle"),
+        "host_context": full_status.get("host_context", {}),
         "last_compression_noop_reason": full_status.get("last_compression_noop_reason", ""),
         "threshold_full_sweep": full_status.get("threshold_full_sweep"),
         "model": full_status.get("model", ""),

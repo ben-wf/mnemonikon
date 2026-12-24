@@ -33,6 +33,7 @@ class BypassMixin:
             self._session_ignored
             or self._session_stateless
             or self._thread_context_stateless()
+            or self._host_auxiliary(self._session_id)
         )
 
     def _bypass_lcm_reason(self) -> str:
@@ -118,6 +119,21 @@ class BypassMixin:
                     logger.debug("LCM host fallback compressor reset failed", exc_info=True)
             self._host_fallback_compressor = None
             self._host_fallback_session_id = ""
+        # Prefer the bound factory where it can preserve the plugin policy.
+        # A configured summary model or a different budget needs the legacy
+        # constructor: changing threshold_percent after init can leave stale caps.
+        if self._host is not None and not self._config.summary_model:
+            try:
+                native = self._host.stock_compressor()
+                if (native is not self and native.threshold_percent == self.context_threshold
+                        and native.protect_first_n == self.protect_first_n
+                        and native.protect_last_n == self.protect_last_n):
+                    self._host_fallback_compressor = native
+                    self._host_fallback_session_id = self._bypass_lcm_session_id()
+                    self._sync_host_fallback_compressor(native)
+                    return native
+            except Exception:
+                logger.debug("Bound compressor unavailable; using legacy factory", exc_info=True)
         try:
             ContextCompressor = getattr(
                 importlib.import_module("agent.context_compressor"),

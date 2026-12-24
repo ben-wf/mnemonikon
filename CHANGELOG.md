@@ -2,6 +2,12 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.4.0 - 2026-12-24
+
+- Prevent the original transcript and the retained tail from being archived twice during Hermes compaction. Leave historical records and source references untouched.
+- Check the live agent role before shared access and expose observed turn and compaction outcomes in `lcm_status`.
+- Use the public Hermes 1.1 context engine contract when available. Keep support for earlier hosts and existing profile permissions.
+
 ## v2.3.0 - 2026-12-24
 
 - Support Hermes Agent 1.1.x. The previous manifest blocked loading on Hermes 1.1.0. Earlier supported Hermes versions remain eligible.

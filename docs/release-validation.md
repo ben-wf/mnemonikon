@@ -48,8 +48,16 @@ The check uses the real Plugin Doctor loader and engine selection, replaces
 launch-time dependency preparation and supplies a synthetic summary. It
 runs in a temporary profile with outbound connections blocked by Doctor.
 It verifies the active engine's tools, turn delivery, compaction, retrieval,
-session isolation and access denial for an unbound shared profile. The
-standalone test suite uses a minimal host when Hermes is absent.
+session isolation and access denial for an unbound shared profile.
+Separate processes run automatic and manual compaction through the real
+Hermes agent and temporary session storage, both in place and with session
+rotation. The manual rollback cases simulate the outer transaction's
+negative acknowledgement. Verify the original 24 rows remain unique,
+including after the host's session-end flush. The test replays the
+next append twice with a deliberately repeated question and a fresh
+message ID. Only the new question should be added. A fresh agent also
+resumes each committed history and appends one answer. The standalone test
+suite uses a minimal host when Hermes is absent.
 
 ## Artifact shape
 

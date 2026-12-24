@@ -96,6 +96,10 @@ def test_cross_process_ingest_after_both_engines_bind(tmp_path):
     # Fresh interpreters each load the plugin independently, as CLI and gateway do.
     worker = """
 import sys, types
+# New interpreters do not inherit the standalone release runner's in-memory host stub.
+sys.path.insert(0, sys.argv[1])
+from benchmarking.standalone import ensure_agent_context_engine_importable
+ensure_agent_context_engine_importable()
 pkg = types.ModuleType('hermes_lcm')
 pkg.__path__ = [sys.argv[1]]
 sys.modules['hermes_lcm'] = pkg
@@ -119,7 +123,9 @@ e._close_storage()
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True,
                 )
                 children.append(child)
-                assert child.stdout.readline().strip() == "ready"
+                if child.stdout.readline().strip() != "ready":
+                    errors.seek(0)
+                    raise AssertionError(errors.read().decode(errors="replace"))
             for child in children:
                 child.stdin.write("go\n")
                 child.stdin.flush()

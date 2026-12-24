@@ -34,6 +34,23 @@ scripts/validate_release.sh --full
 
 Full mode adds the whole test suite, the low-file-descriptor pytest pass, and the release stress tier. It is intentionally heavier and still avoids provider/network side effects.
 
+## Hermes 1.1 integration
+
+Use the Python 3.14 environment of an installed Hermes Agent 1.1.x and its
+matching source checkout. From the Mnemonikon repository, run this additional
+check before signing a release.
+
+```bash
+PYTHONPATH="$HERMES_CHECKOUT" "$HERMES_PYTHON" -P tests/hermes_11_smoke.py
+```
+
+The check uses the real Plugin Doctor loader and engine selection, replaces
+launch-time dependency preparation and supplies a synthetic summary. It
+runs in a temporary profile with outbound connections blocked by Doctor.
+It verifies the active engine's tools, turn delivery, compaction, retrieval,
+session isolation and access denial for an unbound shared profile. The
+standalone test suite uses a minimal host when Hermes is absent.
+
 ## Artifact shape
 
 Each run creates a fresh directory, by default:

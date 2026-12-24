@@ -15,15 +15,15 @@ release ZIP.
 ## Pin a release
 
 Use this only if you want to hold the plugin at a reviewed release.
-Hermes 1.0.6 requires a full commit ID for `--ref`. Resolve the annotated
+Hermes 1.1.0 requires a full commit ID for `--ref`. Resolve the annotated
 tag to the commit it points to. Pinned installations skip automatic updates.
 
 ```bash
-release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.2.0^{}') &&
+release=$(git ls-remote --exit-code https://github.com/ben-wf/mnemonikon.git 'refs/tags/v2.3.0^{}') &&
   hermes plugins install ben-wf/mnemonikon --ref "${release%%[[:space:]]*}" --enable
 ```
 
-Review the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.2.0)
+Review the [release source](https://github.com/ben-wf/mnemonikon/tree/v2.3.0)
 and any scan findings before accepting. Follow the [Hermes setup steps](../README.md#install-in-hermes)
 to select the engine and check the installation.
 

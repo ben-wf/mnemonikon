@@ -49,7 +49,7 @@ Restart Hermes after changing plugin or context-engine config.
 ## Update
 
 Check the source with `hermes plugins list --enabled --no-bundled`.
-With Hermes 1.0.6, `hermes plugins auto-update` reports the profile's
+With Hermes 1.1.0, `hermes plugins auto-update` reports the profile's
 update setting. The gateway checks when due at startup and periodically.
 `plugins.auto_update_check_hours` defaults to 24 and zero disables checks.
 `hermes plugins auto-update on` enables automatic application for eligible
@@ -131,15 +131,21 @@ Expected signals:
 - ordinary skill discovery includes `mnemonikon`; plugin-qualified explicit
   loading is `mnemonikon:mnemonikon` on hosts that support plugin skills
 
-Typical output:
+Example from hosts that include the engine tools in the plugin count:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.2.0 (15 tools)
+  ✓ mnemonikon v2.3.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm
 ```
+
+Hermes 1.1.0 injects schemas from the active context engine. Its Plugin
+Doctor can report four hooks, zero standalone tools and warnings about
+the declared tools. Confirm that `context.engine` is `lcm`, that the
+session permits the `context_engine` toolset and that `lcm_status` works.
+A version rejection or a registration error needs separate investigation.
 
 For source checkouts, `lcm_status`, `/lcm status`, `lcm_inspect`,
 `lcm_doctor`, and `/lcm doctor` also report the loaded plugin path and

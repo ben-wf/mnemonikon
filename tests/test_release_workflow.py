@@ -19,8 +19,8 @@ def test_host_version_range_matches_contract_and_supported_releases():
     contract = json.loads((REPO_ROOT / "dependency-contract.json").read_text())
     allowed = SpecifierSet(manifest["requires_hermes"])
     assert allowed == SpecifierSet(contract["supported_versions"]["hermes_agent"])
-    assert all(version in allowed for version in ("0.23.4", "0.23.6", "1.0.0"))
-    assert all(version not in allowed for version in ("0.23.3", "1.1.0"))
+    assert all(version in allowed for version in ("0.23.4", "0.23.6", "1.0.0", "1.0.8", "1.1.0", "1.1.99"))
+    assert all(version not in allowed for version in ("0.23.3", "1.2.0", "2.0.0"))
 
 
 def test_release_workflow_requires_curated_tag_specific_notes():

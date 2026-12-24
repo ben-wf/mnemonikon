@@ -27,21 +27,21 @@ def _load_stress_cli():
 
 def _block_agent_imports(monkeypatch):
     for name in list(sys.modules):
-        if name == "agent" or name.startswith("agent.") or name == "hermes_lcm" or name.startswith("hermes_lcm."):
+        if name == "hermes_sdk" or name.startswith("hermes_sdk.") or name == "hermes_lcm" or name.startswith("hermes_lcm."):
             monkeypatch.delitem(sys.modules, name, raising=False)
 
     real_import = builtins.__import__
     real_import_module = importlib.import_module
 
     def blocked_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if level == 0 and (name == "agent" or name.startswith("agent.")) and name not in sys.modules:
-            missing = "agent.context_engine" if name.startswith("agent.") else "agent"
+        if level == 0 and (name == "hermes_sdk" or name.startswith("hermes_sdk.")) and name not in sys.modules:
+            missing = "hermes_sdk.context" if name.startswith("hermes_sdk.") else "hermes_sdk"
             raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
         return real_import(name, globals, locals, fromlist, level)
 
     def blocked_import_module(name, package=None):
-        if name == "agent.context_engine" and name not in sys.modules:
-            raise ModuleNotFoundError("No module named 'agent.context_engine'", name=name)
+        if name == "hermes_sdk.context" and name not in sys.modules:
+            raise ModuleNotFoundError("No module named 'hermes_sdk.context'", name=name)
         return real_import_module(name, package)
 
     monkeypatch.setattr(builtins, "__import__", blocked_import)
@@ -92,7 +92,7 @@ def test_stress_cli_query_fuzz_runs_without_hermes_agent_importable(tmp_path, mo
         "query_fuzz_no_crash",
         "--json",
     ]) == 0
-    assert not hasattr(sys.modules["agent.context_engine"], "__file__")
+    assert not hasattr(sys.modules["hermes_sdk.context"], "__file__")
 
 
 def test_stress_cli_refuses_non_empty_output_directory(tmp_path):

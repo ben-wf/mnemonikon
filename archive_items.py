@@ -80,7 +80,7 @@ class ArchiveItems:
         if project is not None or not re.fullmatch(r"[1-9][0-9]{0,18}", item) or int(item) >= 2**63:
             raise ItemError("invalid_request")
         row = self.store.get(int(item))
-        if (not row or row["session_id"] != thread or row["source"] not in ("desktop", "cli", "email")
+        if (not row or "replay_target" in row or row["session_id"] != thread or row["source"] not in ("desktop", "cli", "email")
                 or row["role"] != role or row["tool_calls"] or row["content"] != content
                 or row["observed_at"] != observed):
             raise ItemError("stale_reference")
@@ -160,8 +160,11 @@ class ArchiveItems:
             origin.update(thread_id=record[0], turn_id=record[1], item_id=record[2])
             if record[4] is not None:
                 origin["project"] = record[4]
-        elif self.ledger_history and (not self.unified or self.store.connection.execute(
-                "SELECT 1 FROM mnemonikon_history WHERE store_id=?", (row["store_id"],)).fetchone()):
+        elif self.ledger_history and row.get("replay_shared", True) and (
+            not self.unified or self.store.connection.execute(
+                "SELECT 1 FROM mnemonikon_history WHERE store_id=?",
+                (row.get("replay_target", row["store_id"]),)).fetchone()
+        ):
             # Native Ledger rows predate receipts and carry a platform in
             # source. Never manufacture a turn ID from a timestamp or position.
             origin.update(source="hermes", platform=row["source"],

@@ -252,6 +252,8 @@ def _queues(profile_dir, source, ids, native_rows=()):
         if path.is_file():
             with closing(_connect(path, "rw")) as queue:
                 queue.executemany("DELETE FROM pending WHERE thread=?", [(tid,) for tid in ids])
+                if queue.execute("SELECT 1 FROM sqlite_schema WHERE name='recall_refs'").fetchone():
+                    queue.executemany("DELETE FROM recall_refs WHERE thread=?", [(tid,) for tid in ids])
     elif native_rows:
         for path in folder.glob(profile + ".*.sqlite"):
             if not path.name.startswith((profile + ".desktop-", profile + ".hermes-")):

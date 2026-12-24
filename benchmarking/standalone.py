@@ -15,20 +15,20 @@ def ensure_agent_context_engine_importable() -> None:
     they do not need a full Hermes Agent install or live plugin host.
     """
     try:
-        importlib.import_module("agent.context_engine")
+        importlib.import_module("hermes_sdk.context")
         return
     except ModuleNotFoundError as exc:
         missing = exc.name or ""
-        if missing not in {"agent", "agent.context_engine"}:
+        if missing not in {"hermes_sdk", "hermes_sdk.context"}:
             raise
 
-    agent_module = sys.modules.get("agent")
+    agent_module = sys.modules.get("hermes_sdk")
     if agent_module is None:
-        agent_module = types.ModuleType("agent")
+        agent_module = types.ModuleType("hermes_sdk")
         agent_module.__path__ = []  # type: ignore[attr-defined]
-        sys.modules["agent"] = agent_module
+        sys.modules["hermes_sdk"] = agent_module
 
-    context_module = types.ModuleType("agent.context_engine")
+    context_module = types.ModuleType("hermes_sdk.context")
 
     class ContextEngine:
         """Small fallback compatible with Hermes Agent's ContextEngine ABC."""
@@ -110,5 +110,5 @@ def ensure_agent_context_engine_importable() -> None:
             self.threshold_tokens = int(context_length * self.threshold_percent)
 
     setattr(context_module, "ContextEngine", ContextEngine)
-    sys.modules["agent.context_engine"] = context_module
-    setattr(agent_module, "context_engine", context_module)
+    sys.modules["hermes_sdk.context"] = context_module
+    setattr(agent_module, "context", context_module)

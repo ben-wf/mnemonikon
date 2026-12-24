@@ -56,6 +56,12 @@ class AppServer:
             except subprocess.TimeoutExpired:
                 proc.kill()
 
+    def restart(self):
+        """Discard the entire oversized frame before retrying with smaller pages."""
+        self.close()
+        self.buffer.clear()
+        self.__enter__()
+
     def _send(self, obj):
         self.process.stdin.write(json.dumps(obj).encode() + b"\n")
         self.process.stdin.flush()
@@ -82,7 +88,7 @@ class AppServer:
                 self.buffer.extend(block)
 
     def call(self, method, params):
-        if method not in {"initialize", "thread/list", "thread/turns/list"}:
+        if method not in {"initialize", "thread/list", "thread/turns/list", "thread/items/list"}:
             raise HistoryError("unsupported_method")
         self.sequence += 1
         self._send({"id": self.sequence, "method": method, "params": params})
@@ -143,12 +149,63 @@ def inventory(server, projects, *, thread_ids=None, scan_legacy=False):
             if row.get("ephemeral") or row.get("source") not in sources:
                 continue
             threads[tid] = {"cwd": cwd, "archived": archived, "fork": row.get("forkedFromId"),
+                            "legacy": row.get("historyMode") == "legacy",
                             "created": row.get("createdAt"), "updated": row.get("updatedAt")}
     return threads
 
 
-def turns(server, thread_id, *, newest=False):
-    params = dict(threadId=thread_id, limit=10, itemsView="full",
+def _selected_turns(server, thread_id, wanted, newest):
+    """Page metadata first. Never fetch unrelated tools or expand deferred output."""
+    params = dict(threadId=thread_id, limit=50, itemsView="notLoaded",
+                  sortDirection="desc" if newest else "asc")
+    for turn in _pages(server, "thread/turns/list", params):
+        key = turn.get("id")
+        if not _identifier(key):
+            raise HistoryError("missing_turn_id")
+        if wanted is not None and key not in wanted:
+            continue
+        items = []
+        if turn.get("status") == "completed":
+            options = dict(threadId=thread_id, turnId=key, sortDirection="asc", limit=64, deferOutput={})
+            for entry in _pages(server, "thread/items/list", options):
+                item = entry.get("item")
+                if entry.get("turnId") != key or not isinstance(item, dict):
+                    raise HistoryError("incomplete_turn")
+                if item.get("type") in ("userMessage", "agentMessage"):
+                    item = dict(item)
+                    for name in ("startedAtMs", "completedAtMs"):
+                        if not item.get(name) and entry.get(name):
+                            item[name] = entry[name]
+                    items.append(item)
+        yield dict(turn, itemsView="full", items=items)
+
+
+def turns(server, thread_id, *, newest=False, wanted=None, legacy=False):
+    if wanted is not None and not legacy:
+        try:
+            yield from _selected_turns(server, thread_id, wanted, newest)
+            return
+        except HistoryError as exc:
+            if str(exc) != "request_rejected":
+                raise
+            # Earlier app servers only expose full turn pages.
+    try:
+        yield from _full_turns(server, thread_id, newest, 1 if wanted is not None else 10)
+    except HistoryError as exc:
+        if str(exc) != "history_page_too_large":
+            raise
+        server.restart()
+        # Backfill skips previously completed IDs on the new pass.
+        if legacy:
+            if wanted is not None:
+                raise
+            yield from _full_turns(server, thread_id, newest, 1)
+        else:
+            yield from _selected_turns(server, thread_id, wanted, newest)
+
+
+def _full_turns(server, thread_id, newest, limit):
+    params = dict(threadId=thread_id, limit=limit, itemsView="full",
                   sortDirection="desc" if newest else "asc")
     for turn in _pages(server, "thread/turns/list", params):
         if turn.get("itemsView", "full") != "full" or not isinstance(turn.get("items"), list):
@@ -233,7 +290,7 @@ def backfill(server, threads, client=None, *, acknowledged=None):
             signatures = []
             seen = set()
             try:
-                for turn in turns(server, tid):
+                for turn in turns(server, tid, legacy=thread.get("legacy", False)):
                     if turn["id"] in seen:
                         continue
                     seen.add(turn["id"])

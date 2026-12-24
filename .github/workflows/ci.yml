@@ -59,7 +59,9 @@ jobs:
 
       - name: Stub hermes-agent ABC
         run: |
-          mkdir -p agent
+          mkdir -p agent hermes_sdk
+          touch hermes_sdk/__init__.py
+          echo 'from agent.context_engine import ContextEngine' > hermes_sdk/context.py
           cat > agent/__init__.py <<'STUB'
           STUB
           cat > agent/context_engine.py <<'STUB'

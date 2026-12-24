@@ -40,8 +40,6 @@ class HostContextMixin:
         return None
 
     def _host_primary(self, session_id: str) -> bool:
-        if self._host is None:
-            return True  # Older hosts still go through all existing admission checks.
         owner = self._owner()
         return bool(owner and owner.session_id == session_id and owner.role == "primary")
 
@@ -55,7 +53,7 @@ class HostContextMixin:
     def on_turn_snapshot(self, turn: TurnSnapshot) -> None:
         # Snapshots can include failed, interrupted and detached work. They are
         # diagnostic signals, never permission to archive or forward a reply.
-        if (not self._session_id or self._host is None or not self._host_primary(self._session_id)
+        if (not self._session_id or not self._host_primary(self._session_id)
                 or self._bypasses_lcm_context_management()):
             return
         outcome = "failed" if turn.failed else "interrupted" if turn.interrupted else "completed"

@@ -1,7 +1,7 @@
 name: mnemonikon
 label: Mnemonikon
-version: 2.4.0
-requires_hermes: ">=0.23.4,<1.2"
+version: 2.5.0
+requires_hermes: ">=1.1.0,<1.2"
 description: "Lossless Context Management — Mnemonikon archives turns in local SQLite and retrieves raw messages after compaction"
 author: "Benjamin Wittorf (fork), Stephen Schoettler and contributors (upstream)"
 config_schema:

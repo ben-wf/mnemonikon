@@ -2,7 +2,7 @@
 
 These adapters are opt-in. The examples use [release source files](../README.md#get-the-source-files)
 in `~/GitHub/mnemonikon`. Run them from `~/GitHub` with Python 3.14 and the
-Codex CLI on PATH. The adapter was tested with CLI 0.178.0, fabricated
+Codex CLI on PATH. The adapter was checked with CLI 0.180.0, fabricated
 histories and a temporary Codex home. For Hermes, [install the matching
 plugin](../README.md#install-in-hermes) in the chosen profile.
 The installed plugin and the service files are updated separately.
@@ -80,7 +80,10 @@ python3 -BS -m mnemonikon.service status --profile demo
 - Partial results are possible. Review counters including `unfinished_turns`,
   `unreadable_threads`, `unresolved_forks`, `oversize`, `item_conflict`
   and `stale_reference`. An interrupted run can be repeated after review.
-  A page over 64 MiB ends the scan. Use the same profile and scope on retry.
+  If a full page exceeds 64 MiB, the adapter retries with one turn per
+  page on legacy histories or with individual item pages on paginated
+  histories. A still oversized response ends the scan. Use the same profile
+  and scope on retry.
   The service indexes full text immediately. Semantic indexing with
   [local Qwen](local-qwen.md) requires a configured worker and can lag
   behind ingestion.
@@ -222,7 +225,22 @@ client. Use `--codex /absolute/path/to/codex` if needed.
 python3 -BS -m mnemonikon.codex_adapter watch --project "$project" --profile demo --reconcile-every 300
 ```
 
+## Compact recall
+
+`SessionStart` with matcher `^compact$` is optional. Add that entry from the
+hook generator and review it separately when upgrading. Match its timeout
+to `UserPromptSubmit`. After a root session is compacted, Codex can request
+the last prompt's verified quotes before continuing. Mnemonikon stores up
+to three reference IDs with offsets, lengths and digests in the private
+Codex queue, keyed by thread and a working-directory digest. No quote text
+or prompt is cached. The next prompt replaces these pointers. They expire
+after 24 hours and stale entries are swept on subsequent prompts. Reads
+recheck the project, original quote digest and current access. An unavailable
+service or stale reference yields no quote. Other start events are ignored.
+
 `UserPromptSubmit` requests up to three short quotes from other threads.
+The service excludes the current chat and unauthorized Codex directories
+before limiting results. The client checks eligibility again on receipt.
 It filters nearest neighbours by a shared word of at least five characters,
 ignores common acknowledgements and includes each reference once. With
 similar term overlap it favors cited originals and demotes search reports.
@@ -232,7 +250,11 @@ object if recall is unavailable. Neither adapter replaces host compaction.
 
 `Stop` queues only identifiers, a working-directory digest and retry state
 under `<home>/pending/`. A worker requests the persisted turn through the
-App Server. It acknowledges the signal only after complete delivery or a
+App Server. For paginated histories the watcher pages turn metadata
+and loads only requested completed turns with `thread/items/list`, requesting deferred tool output.
+For legacy histories it reads the newest turns individually. Bulk backfill
+normally reads ten turns per page.
+It acknowledges the signal only after complete delivery or a
 verified replay of the selected messages. Pending turns back off and pause
 after 12 attempts. `drain` retries one batch of up to 50 entries immediately,
 including paused entries. A missing hook event, mismatched session identity,

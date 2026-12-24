@@ -23,7 +23,7 @@ from .codex_history import AppServer, HistoryError, _identifier, backfill, inven
 from .local_client import (
     MAX_BYTES, PROMPT_TIMEOUT_S, LocalClient, ServiceError, pending_db, timeout_seconds,
 )
-from .shared_context import recall_context
+from .shared_context import MARKER, _context, _quote, recall_context
 
 
 def _project_key(cwd):
@@ -39,24 +39,79 @@ def queue(client):
                 due INTEGER DEFAULT 0, PRIMARY KEY(thread, turn)
             )
         """)
+        db.execute("""CREATE TABLE IF NOT EXISTS recall_refs (
+            thread TEXT PRIMARY KEY, project_key TEXT, updated INTEGER, citations TEXT)""")
         yield db
+
+
+def _remember(client, thread, cwd, context):
+    # No prompts, message bodies or paths in the retry queue.
+    citations = []
+    for line in context.split("\n")[2:-1]:
+        part = json.loads(line)
+        citations.append([part["ref"], part["offset"], len(part["text"]),
+                          hashlib.sha256(line.encode()).hexdigest()])
+    now = int(time.time())
+    with queue(client) as db:
+        db.execute("DELETE FROM recall_refs WHERE updated<=? OR thread=?", (now - 86400, thread))
+        if citations:
+            db.execute("INSERT INTO recall_refs VALUES(?,?,?,?)",
+                       (thread, _project_key(cwd), now, json.dumps(citations)))
+
+
+def _restore(client, projects, thread, cwd):
+    now = int(time.time())
+    with queue(client) as db:
+        row = db.execute("""SELECT citations FROM recall_refs
+            WHERE thread=? AND project_key=? AND updated>? AND updated<=?""",
+            (thread, _project_key(cwd), now - 86400, now)).fetchone()
+    if not row:
+        return ""
+    excerpts = []
+    for ref, offset, length, digest in json.loads(row[0])[:3]:
+        try:
+            part = client.request("fetch", ref=ref, offset=offset, limit=length)
+        except ServiceError:
+            continue
+        origin = part["origin"]
+        if origin["source"] == "codex":
+            if (not origin.get("thread_id") or origin["thread_id"] == thread
+                    or projects and origin.get("project") not in projects):
+                continue
+        elif origin["source"] != "hermes":
+            continue
+        quote = _quote(part)
+        if (len(quote) <= 740 and MARKER not in part["content"]
+                and hashlib.sha256(quote.encode()).hexdigest() == digest):
+            excerpts.append(quote)
+    return _context(excerpts)
 
 
 def hook(client, projects, event):
     cwd, thread, turn = (event.get(k) for k in ("cwd", "session_id", "turn_id"))
     if (not isinstance(cwd, str) or not os.path.isabs(cwd) or projects and cwd not in projects
-            or event.get("agent_id") or not _identifier(thread) or not _identifier(turn)):
+            or event.get("agent_id") or not _identifier(thread)):
         return {}
     # Reject invalid IDs before they can poison an includedThreadIds batch.
     if str(uuid.UUID(thread)) != thread:
+        return {}
+    if event.get("hook_event_name") == "SessionStart":
+        if event.get("source") == "compact":
+            context = _restore(client, projects, thread, cwd)
+            if context:
+                return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+        return {}
+    if not _identifier(turn):
         return {}
     if event.get("hook_event_name") == "Stop":
         with queue(client) as db:
             db.execute("INSERT OR IGNORE INTO pending(thread,turn,project_key) VALUES (?,?,?)",
                        (thread, turn, _project_key(cwd)))
     elif event.get("hook_event_name") == "UserPromptSubmit":
+        _remember(client, thread, cwd, "")
         context = recall_context(client, projects, event.get("prompt"), codex_thread=thread)
         if context:
+            _remember(client, thread, cwd, context)
             return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
     return {}
 
@@ -68,7 +123,7 @@ def _reconcile(db, server, client, projects, batch, counts):
         if not wanted:
             continue
         try:
-            for turn in turns(server, tid, newest=True):
+            for turn in turns(server, tid, newest=True, wanted=wanted, legacy=thread["legacy"]):
                 key = turn["id"]
                 if key not in wanted:
                     continue
@@ -213,6 +268,7 @@ def render(client, projects, executable, *, agent, interval=0, prompt_timeout=No
     seconds = PROMPT_TIMEOUT_S if prompt_timeout is None else prompt_timeout
     submit["timeout"] = max(5, math.ceil(seconds) + 1)
     hooks = {"UserPromptSubmit": [{"hooks": [submit]}], "Stop": [{"hooks": [stop]}]}
+    hooks["SessionStart"] = [{"matcher": "^compact$", "hooks": [submit]}]
     return json.dumps({"hooks": hooks}, indent=2).encode() + b"\n"
 
 

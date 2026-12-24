@@ -247,7 +247,8 @@ class ProfileService:
             raise ItemError("invalid_request")
         if type(request["version"]) is not int or request["version"] != VERSION:
             raise ItemError("version_mismatch")
-        recall = (self.desktop.recall if self.config.embedding_provider == "local-qwen"
+        scoped = isinstance(request["params"], dict) and "prompt_scope" in request["params"]
+        recall = (self.desktop.recall if scoped or self.config.embedding_provider == "local-qwen"
                   else self.items.recall)
         handler = {"status": self.status, "ingest": self.items.ingest, "statistics": self.inventory.poll,
                    "research_embeddings": self.research_embeddings,

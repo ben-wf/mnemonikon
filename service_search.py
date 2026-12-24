@@ -208,10 +208,25 @@ class DesktopSearch:
         return [spans[key] for key, *_ in scoped
                 if fingerprints[spans[key][0]] in allowed], False
 
-    def _rank(self, query, mode, source, role, project, since, until):
+    def _rank(self, query, mode, source, role, project, since, until, *, prompt_scope=None):
         if mode not in ("auto", "text", "semantic"):
             raise ItemError("invalid_request")
         where, args = self._scope(source, role, project, since, until)
+        if prompt_scope is not None:
+            if not isinstance(prompt_scope, dict) or set(prompt_scope) != {"thread", "projects"}:
+                raise ItemError("invalid_request")
+            thread, projects = prompt_scope["thread"], prompt_scope["projects"]
+            if not isinstance(projects, list) or len(projects) > 512:
+                raise ItemError("invalid_request")
+            if thread is None:
+                where += " AND i.source='codex'"
+            else:
+                where += " AND (i.source IS NOT 'codex' OR i.thread_id<>?)"
+                args.append(_text(thread, 512))
+            if projects:
+                placeholders = ",".join("?" for _ in projects)
+                where += f" AND (i.source IS NOT 'codex' OR i.project IN ({placeholders}))"
+                args.extend(_text(p, 4096) for p in projects)
         safe = sanitize_fts5_query(query)
         ranked = {}
         degraded = False
@@ -319,13 +334,14 @@ class DesktopSearch:
             more = f"{token}:{index}"
         return dict(hits=hits, degraded=degraded, truncated=truncated, cursor=more)
 
-    def recall(self, *, query, limit=6):
+    def recall(self, *, query, limit=6, prompt_scope=None):
         """Keep MCP and prompt adapters on the same scoped ranking as the app."""
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ItemError("invalid_request")
         query = _text(query, 4096).strip()
         filters = (query, "auto", "", "", "", None, None)
-        rows, degraded, truncated = self._rank(*filters)
+        options = {"prompt_scope": prompt_scope} if prompt_scope is not None else {}
+        rows, degraded, truncated = self._rank(*filters, **options)
         terms = extract_search_terms(sanitize_fts5_query(query))
         hits = []
         seen = set()
@@ -352,6 +368,7 @@ class DesktopSearch:
         row = self.items.core.message(key)
         if not row or self.items._reference(row) != ref:
             raise ItemError("stale_reference")
+        key = row.get("replay_target", key)
         result = {"ref": ref}
         with self._reader() as db:
             rows = db.execute("""SELECT store_id FROM messages

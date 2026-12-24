@@ -26,7 +26,7 @@ def main():
         from hermes_cli.plugin_dev import _doctor_runtime
         from hermes_cli.plugins_manifest import running_hermes_version
         from agent.agent_init import _inject_context_engine_tools, _select_context_engine
-        from agent.context_engine import ContextEngine
+        from hermes_sdk.context import ContextEngine
         from agent.context_engine.host import observe_turn
 
         version = running_hermes_version()

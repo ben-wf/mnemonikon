@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "1.0.18",
+  "contract_version": "1.0.19",
   "boundary": "host-owned",
   "imported_api_validation": "observed-coverage-only",
   "description": "Hermes-LCM is a source-installed Hermes Agent plugin. Hermes Agent owns the Python environment and dependency resolution; the plugin declares the host and optional feature imports it consumes without creating a second package installer or lock.",
@@ -13,7 +13,7 @@
     "python": [
       "3.14"
     ],
-    "hermes_agent": ">=0.23.4,<1.2",
+    "hermes_agent": ">=1.1.0,<1.2",
     "optional_dependency_policy": "The supported version is the version resolved by a supported Hermes Agent host when the listed imported API is present. Hermes-LCM does not independently pin or install optional packages."
   },
   "runtime_scan": {
@@ -37,9 +37,8 @@
       "distribution": "hermes-agent",
       "availability": "required",
       "scope": "plugin-runtime",
-      "version_policy": "Hermes Agent >=0.23.4,<1.2",
+      "version_policy": "Hermes Agent >=1.1.0,<1.2",
       "imported_api": [
-        "agent.context_engine.ContextEngine",
         "agent.auxiliary_client.call_llm",
         "agent.context_compressor",
         "agent.runtime_scope.bind_profile_scope",
@@ -61,7 +60,7 @@
       "distribution": "hermes-agent",
       "availability": "optional",
       "scope": "task-local slash-command metadata and optional private gateway authorization",
-      "version_policy": "Hermes Agent >=0.23.4,<1.2. Only slash commands can fall back to environment metadata. Gateway sharing requires bound_session_env.",
+      "version_policy": "Hermes Agent >=1.1.0,<1.2. Only slash commands can fall back to environment metadata. Gateway sharing requires bound_session_env.",
       "imported_api": [
         "gateway.platforms._shared.decode_json_list_literal",
         "gateway.platforms._shared.get_scoped_secret",
@@ -74,7 +73,7 @@
       "distribution": "hermes-agent",
       "availability": "optional",
       "scope": "host home, provider routing, and plugin hook integration",
-      "version_policy": "Hermes Agent >=0.23.4,<1.2; each compatibility path has an explicit fallback",
+      "version_policy": "Hermes Agent >=1.1.0,<1.2; each compatibility path has an explicit fallback",
       "imported_api": [
         "hermes_cli.auth.PROVIDER_REGISTRY",
         "hermes_cli.config.get_env_value",
@@ -91,9 +90,9 @@
     },
     "hermes_sdk": {
       "distribution": "hermes-agent",
-      "availability": "optional",
+      "availability": "required",
       "scope": "Public context engine contract and event types",
-      "version_policy": "Bundled with Hermes 1.1.x. Older hosts use agent.context_engine.ContextEngine.",
+      "version_policy": "Bundled with Hermes 1.1.x.",
       "imported_api": [
         "hermes_sdk.context.ContextEngine",
         "hermes_sdk.context.CompactionStarted",
@@ -214,7 +213,7 @@
       "distribution": "hermes-agent",
       "availability": "required",
       "scope": "Hermes profile-aware plugin registration",
-      "version_policy": "Hermes Agent >=0.23.4,<1.2",
+      "version_policy": "Hermes Agent >=1.1.0,<1.2",
       "imported_api": [
         "hermes_constants.get_hermes_home_override",
         "hermes_constants.get_routing_process_hermes_home",

@@ -35,7 +35,7 @@ def test_dependency_contract_validator_accepts_repository():
     )
 
     assert result.returncode == 0, result.stderr
-    assert "dependency contract valid: version 1.0.18" in result.stdout
+    assert "dependency contract valid: version 1.0.19" in result.stdout
     assert "14 external imports declared" in result.stdout
 
 
@@ -471,8 +471,8 @@ def test_imported_api_declaration_matching_preserves_exact_and_parent_coverage(
 @pytest.mark.parametrize(
     "source",
     [
-        "from agent import context_engine as ce\nce.ContextEngine()\n",
-        "from agent import context_engine\ncontext_engine.ContextEngine()\n",
+        "from hermes_sdk import context as ce\nce.ContextEngine()\n",
+        "from hermes_sdk import context\ncontext.ContextEngine()\n",
     ],
 )
 def test_dependency_contract_accepts_declared_direct_import_attribute_uses(
@@ -484,7 +484,7 @@ def test_dependency_contract_accepts_declared_direct_import_attribute_uses(
         tmp_path,
         monkeypatch,
         source,
-        "agent",
+        "hermes_sdk",
     )
 
     assert errors == []
@@ -543,21 +543,21 @@ def test_dependency_contract_rejects_undeclared_module_alias_attribute_uses(
     ("source", "module", "expected_api", "line"),
     [
         (
-            "from agent import context_engine as ce\nce.Unsupported()\n",
-            "agent",
-            "agent.context_engine.Unsupported",
+            "from hermes_sdk import context as ce\nce.Unsupported()\n",
+            "hermes_sdk",
+            "hermes_sdk.context.Unsupported",
             2,
         ),
         (
-            "from agent import context_engine\ncontext_engine.Unsupported()\n",
-            "agent",
-            "agent.context_engine.Unsupported",
+            "from hermes_sdk import context\ncontext.Unsupported()\n",
+            "hermes_sdk",
+            "hermes_sdk.context.Unsupported",
             2,
         ),
         (
-            "from agent import context_engine as ce\nce.ContextEngine.unsupported()\n",
-            "agent",
-            "agent.context_engine.ContextEngine.unsupported",
+            "from hermes_sdk import context as ce\nce.ContextEngine.unsupported()\n",
+            "hermes_sdk",
+            "hermes_sdk.context.ContextEngine.unsupported",
             2,
         ),
         (
@@ -569,12 +569,12 @@ def test_dependency_contract_rejects_undeclared_module_alias_attribute_uses(
         ),
         (
             "try:\n"
-            "    from agent import context_engine as ce\n"
+            "    from hermes_sdk import context as ce\n"
             "except ImportError:\n"
             "    ce = None\n"
             "ce.Unsupported()\n",
-            "agent",
-            "agent.context_engine.Unsupported",
+            "hermes_sdk",
+            "hermes_sdk.context.Unsupported",
             5,
         ),
     ],
@@ -635,11 +635,11 @@ def test_dependency_contract_does_not_treat_rebound_module_name_as_api_use(
 @pytest.mark.parametrize(
     "source",
     [
-        "from agent import context_engine as ce\n"
+        "from hermes_sdk import context as ce\n"
         "def local_value(ce):\n"
         "    return ce.unsupported_local_attribute()\n"
         "ce.ContextEngine()\n",
-        "from agent import context_engine as ce\n"
+        "from hermes_sdk import context as ce\n"
         "ce = object()\n"
         "ce.unsupported_local_attribute()\n",
     ],
@@ -653,7 +653,7 @@ def test_dependency_contract_does_not_treat_shadowed_or_rebound_direct_imports_a
         tmp_path,
         monkeypatch,
         source,
-        "agent",
+        "hermes_sdk",
     )
 
     assert errors == []
@@ -940,7 +940,7 @@ def test_contract_records_host_ownership_versions_and_update_owner():
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
 
     assert contract["schema_version"] == 1
-    assert contract["contract_version"] == "1.0.18"
+    assert contract["contract_version"] == "1.0.19"
     assert contract["boundary"] == "host-owned"
     assert contract["imported_api_validation"] == "observed-coverage-only"
     assert contract["ownership"]["dependency_resolver"] == "Hermes Agent host environment"
@@ -951,7 +951,7 @@ def test_contract_records_host_ownership_versions_and_update_owner():
         "imported API changes."
     )
     assert contract["supported_versions"]["python"] == ["3.14"]
-    assert contract["supported_versions"]["hermes_agent"] == ">=0.23.4,<1.2"
+    assert contract["supported_versions"]["hermes_agent"] == ">=1.1.0,<1.2"
     assert contract["runtime_scan"]["local_imports"] == ["hermes_lcm", "benchmarking"]
     assert set(contract["external_imports"]) == {
         "agent",

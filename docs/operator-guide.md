@@ -61,7 +61,7 @@ checkpoint. Hosts without these events use the in-memory comparison.
 Repeating a question in a later turn still creates a new record. These
 checks do not rewrite older rows or change existing message references.
 
-On hosts with context events (Hermes 1.0.8 and 1.1.x), `lcm_status`
+On Hermes 1.1.x, `lcm_status`
 includes `host_context`. Its fields appear when observed by the active
 engine. `turn` can be `completed`, `interrupted` or `failed`. `messages`
 counts rows in that snapshot. `compaction` can be `pending`, `committed`
@@ -74,6 +74,33 @@ Hermes supplies read-only messages and usage. Mnemonikon keeps only the
 outcome and count from turn snapshots. The existing per-turn hook, sender
 checks and delivery receipts still govern shared history. A subagent or
 background review cannot gain access by inheriting a foreground session.
+
+## Repair a copy
+
+For a packed, unified profile, run this from the parent of the release directory
+with `PROFILE` set to the absolute profile directory. Allow space for a full
+backup and the SQLite journal. This can take several minutes.
+
+```bash
+work=$(mktemp -d)
+python3.14 -BS -m mnemonikon.replay_cleanup "$PROFILE/lcm.db" "$work/trial.db"
+```
+
+The source opens read-only. The result is a **database-only rehearsal**, not
+a deployable profile. The command creates a new file, never overwrites an
+existing file and does not copy external payload files. Discard incomplete
+output after any error. Protect the copy like the original archive.
+
+Only adjacent exact repetitions of at least four distinct messages from the
+same session, source and conversation qualify. A summary must intervene
+within five seconds before the replay. A tool call ID must be present.
+Pinned rows, current receipts, conflicting times, changed sharing boundaries,
+summary inputs and protected cursors block a removal. The retained rows must
+cover the active embedding spans. The report counts candidate rows, accepted
+blocks, removed rows and removed chunks. A citation map preserves old IDs
+and observation times until the target is deleted. This format needs readers
+from v2.5.0 onward. Do not apply a second pass or swap a live database.
+Changes made since the snapshot would be lost.
 
 ## Update
 
@@ -164,7 +191,7 @@ Example from hosts that include the engine tools in the plugin count:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.4.0 (15 tools)
+  ✓ mnemonikon v2.5.0 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm

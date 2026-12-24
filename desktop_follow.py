@@ -61,6 +61,31 @@ def _admission(state, session, stamp):
     return turn, answer[0]
 
 
+def _already_delivered(db, key, turn, end):
+    """A replay may lack a following reply. Require both original protected receipts."""
+    from .archive_items import ArchiveItems
+
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='mnemonikon_items'").fetchone():
+        return False
+    rows = db.execute("""SELECT b.session_id,b.source,b.role,b.observed_at,b.ingested_at,b.content,i.row_hash,
+            c.session_id,c.source,c.role,c.observed_at,c.ingested_at,c.content,j.row_hash
+        FROM lcm_message_rows a
+        JOIN mnemonikon_items i ON i.source='hermes' AND i.thread_id=a.session_id AND i.turn_id=?
+        JOIN lcm_message_rows b ON b.store_id=i.store_id AND b.session_id=a.session_id
+        JOIN mnemonikon_items j ON j.source=i.source AND j.thread_id=i.thread_id AND j.turn_id=i.turn_id
+        JOIN lcm_message_rows c ON c.store_id=j.store_id AND c.session_id=a.session_id
+        WHERE a.store_id=? AND b.store_id<>a.store_id AND b.role='user' AND b.source='desktop'
+          AND b.observed_at=a.observed_at AND b.content=a.content AND b.tool_calls IS NULL
+          AND c.role='assistant' AND c.source='desktop' AND c.observed_at=? AND c.tool_calls IS NULL
+          AND i.item_id=CAST(b.store_id AS TEXT) AND j.item_id=CAST(c.store_id AS TEXT)
+          AND c.store_id>b.store_id AND NOT EXISTS (SELECT 1 FROM lcm_message_rows z
+              WHERE z.session_id=a.session_id AND z.role='user' AND z.store_id>b.store_id AND z.store_id<c.store_id)
+        LIMIT 1""", (turn, key, end)).fetchone()
+    fields = ("session_id", "source", "role", "observed_at", "ingested_at", "content")
+    return bool(rows and all(ArchiveItems._row_hash(dict(zip(fields, rows[i:i+6]))) == rows[i+6]
+                             for i in (0, 7)))
+
+
 def _deliver(db, table, state, client, key):
     user = db.execute(f"""SELECT session_id, observed_at FROM {table}
         WHERE store_id=? AND source='desktop' AND role='user'
@@ -82,6 +107,8 @@ def _deliver(db, table, state, client, key):
               WHERE session_id=? AND store_id>? AND role='user'),9223372036854775807)
         LIMIT 2""", (session, key, end, session, key)).fetchall()
     if not ids:
+        if table == "lcm_message_rows" and _already_delivered(db, key, turn, end):
+            return "delivered"
         return "waiting"
     if len(ids) != 1:
         return "excluded"

@@ -84,7 +84,7 @@ class StdioServer:
             versions = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
             result = {"protocolVersion": version if version in versions else versions[0],
                       "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "Mnemonikon", "title": "Mnemonikon", "version": "2.4.0"}}
+                      "serverInfo": {"name": "Mnemonikon", "title": "Mnemonikon", "version": "2.5.0"}}
             self.initialized = True
         elif method == "ping":
             result = {}

@@ -2,6 +2,12 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.5.0 - 2026-12-24
+
+- Require Hermes Agent 1.1.x for the plugin. Use the bundled context SDK, require a bound primary owner for interactive exchange and remove older compressor compatibility code.
+- Resolve stalled Desktop replays when a complete, verified pair is already shared. Provide an offline, copy-only repair for historical compaction replays with reference preservation.
+- Apply prompt scope before ranking limits. Add optional Codex compact recall, targeted turn reads and paged recovery for oversized history responses. Existing hook registrations remain valid.
+
 ## v2.4.0 - 2026-12-24
 
 - Prevent the original transcript and the retained tail from being archived twice during Hermes compaction. Leave historical records and source references untouched.

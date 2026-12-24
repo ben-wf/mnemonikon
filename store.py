@@ -777,13 +777,27 @@ class MessageStore:
 
     # -- Read operations ----------------------------------------------------
 
+    def _replays(self, ids):
+        """Resolve old citations only, through the same scoped view as a normal lookup."""
+        if not ids or not self._conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mnemonikon_replays'"
+        ).fetchone():
+            return {}
+        sql = f"""SELECT r.old_id,m.session_id,m.source,m.role,m.content,m.tool_call_id,
+                    m.tool_calls,m.tool_name,r.stamp,r.tokens,m.pinned,m.conversation_id,
+                    r.ingested,r.observed,r.origin,r.target,r.shared
+                  FROM mnemonikon_replays r JOIN messages m ON m.store_id=r.target
+                  WHERE m.source IS NOT 'codex' AND r.old_id IN ({','.join('?' for _ in ids)})"""
+        return {r[0]: dict(self._row_to_dict(r), replay_target=r[15], replay_shared=bool(r[16]))
+                for r in self._conn.execute(sql, tuple(ids))}
+
     def get(self, store_id: int) -> Optional[Dict[str, Any]]:
         """Retrieve a single message by store_id."""
         with self._write_lock:
             row = self._conn.execute(
                 f"SELECT {_MESSAGE_SELECT_COLUMNS} FROM messages WHERE store_id = ?", (store_id,)
             ).fetchone()
-            return self._row_to_dict(row) if row else None
+            return self._row_to_dict(row) if row else self._replays([store_id]).get(store_id)
 
     def get_batch(self, store_ids: List[int]) -> Dict[int, Dict[str, Any]]:
         """Retrieve multiple messages by store_id in a single query.
@@ -798,7 +812,9 @@ class MessageStore:
                 f"SELECT {_MESSAGE_SELECT_COLUMNS} FROM messages WHERE store_id IN ({placeholders})",
                 store_ids,
             ).fetchall()
-            return {row[0]: self._row_to_dict(row) for row in rows}
+            found = {row[0]: self._row_to_dict(row) for row in rows}
+            found.update(self._replays(set(store_ids) - found.keys()))
+            return found
 
     def scan_evidence_rows(self, *, limit: int = 4096) -> Dict[str, Any]:
         """Return one bounded, read-only whole-corpus evidence snapshot.

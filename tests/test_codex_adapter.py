@@ -53,8 +53,12 @@ class FakeServer:
         self.calls.append((method, params))
         if method == "thread/list":
             rows = self.archived if params["archived"] else self.live
+        elif method == "thread/items/list":
+            assert params["deferOutput"] == {}
+            turn = next(t for t in self.history[params["threadId"]] if t["id"] == params["turnId"])
+            rows = [dict(turnId=turn["id"], item=item) for item in turn["items"]]
         else:
-            assert method == "thread/turns/list" and params["itemsView"] == "full"
+            assert method == "thread/turns/list" and params["itemsView"] in ("full", "notLoaded")
             rows = self.history[params["threadId"]]
             if params["sortDirection"] == "desc":
                 rows = rows[::-1]
@@ -355,3 +359,86 @@ def test_bad_prompt_timeout_is_rejected(monkeypatch, command, seconds):
     with pytest.raises(SystemExit) as exc:
         adapter.main()
     assert exc.value.code == 2
+
+
+def test_prompt_scope_precedes_limit_and_compact_refetches(client, tmp_path):
+    from hermes_lcm.service_search import DesktopSearch
+
+    with MemoryCore(tmp_path) as memory:
+        archive = ArchiveItems(memory)
+        search = DesktopSearch(archive)
+        ref = archive.ingest(source="hermes", thread_id="one", turn_id="first", item_id="1",
+                             role="user", content="Sandbank im Norden")["ref"]
+        for n in range(13):
+            archive.ingest(source="codex", thread_id=THREAD, turn_id=str(n), item_id=str(n),
+                           role="user", content=f"Sandbank {n}", project=PROJECT)
+        archive.ingest(source="codex", thread_id=OTHER, turn_id="1", item_id="1", role="user",
+                       content="Sandbank im Osten", project=PROJECT + " second")
+        client.request = lambda name, **params: {"recall": search.recall, "fetch": archive.fetch}[name](**params)
+        event = dict(EVENT, hook_event_name="UserPromptSubmit", prompt="Sandbank")
+        compact = dict(hook_event_name="SessionStart", source="compact", session_id=THREAD, cwd=PROJECT)
+        quote = adapter.hook(client, {PROJECT}, event)["hookSpecificOutput"]["additionalContext"]
+        assert ref in quote and "Osten" not in quote and quote.count('"ref":') == 1
+        with adapter.queue(client) as db:
+            assert "Sandbank" not in repr(db.execute("SELECT * FROM recall_refs").fetchall())
+        assert adapter.hook(client, {PROJECT}, compact)["hookSpecificOutput"] == {
+            "hookEventName": "SessionStart", "additionalContext": quote}
+        for change in (dict(source="fork"), dict(source="resume"), dict(session_id=OTHER),
+                       dict(cwd="/unrelated"), dict(agent_id="child")):
+            assert not adapter.hook(client, set(), dict(compact, **change))
+        assert not adapter.hook(client, {PROJECT}, dict(event, prompt="ok"))
+        assert not adapter.hook(client, {PROJECT}, compact)
+        adapter.hook(client, {PROJECT}, event)
+        with adapter.queue(client) as db:
+            db.execute("UPDATE recall_refs SET updated=0")
+        assert not adapter.hook(client, {PROJECT}, compact)
+        adapter.hook(client, {PROJECT}, event)
+
+        def deleted(name, **kwargs):
+            raise ServiceError("stale_reference")
+        client.request = deleted
+        assert not adapter.hook(client, {PROJECT}, compact)
+
+
+def test_targeted_load_and_legacy_fallback():
+    server = FakeServer()
+    server.history[THREAD] += [turn("other"), dict(turn("running"), status="inProgress")]
+    result = list(turns(server, THREAD, newest=True, wanted={"first", "running"}))
+    assert [row["id"] for row in result] == ["running", "first"]
+    assert list(messages(result[1])) == list(messages(turn()))
+    assert {args["turnId"] for method, args in server.calls if method == "thread/items/list"} == {"first"}
+    original = server.call
+
+    def legacy(method, params):
+        if params.get("itemsView") == "notLoaded":
+            raise HistoryError("request_rejected")
+        return original(method, params)
+    server.call = legacy
+    assert list(turns(server, THREAD, wanted={"first"}))[0] == turn()
+
+    def mismatch(method, params):
+        if method == "thread/items/list":
+            return {"data": [dict(turnId="wrong", item={})]}
+        return original(method, params)
+    server.call = mismatch
+    with pytest.raises(HistoryError, match="incomplete_turn"):
+        list(turns(server, THREAD, wanted={"first"}))
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_large_backfill_reopens_and_retries_smaller_pages(legacy):
+    server = FakeServer()
+    server.live = [thread(historyMode="legacy" if legacy else "paginated")]
+    original = server.call
+    resets = []
+    server.restart = lambda: resets.append(True)
+
+    def simulate(method, params):
+        if params.get("itemsView") == "full" and params["limit"] > 1:
+            raise HistoryError("history_page_too_large")
+        return original(method, params)
+
+    server.call = simulate
+    assert backfill(server, inventory(server, set()))["messages"] == 2
+    assert resets == [True]
+    assert any(m == "thread/items/list" for m, _ in server.calls) is not legacy

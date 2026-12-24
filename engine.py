@@ -20,12 +20,7 @@ from weakref import WeakValueDictionary
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-try:
-    from hermes_sdk.context import ContextEngine
-except ModuleNotFoundError as exc:
-    if exc.name not in {"hermes_sdk", "hermes_sdk.context"}:
-        raise
-    from agent.context_engine import ContextEngine
+from hermes_sdk.context import ContextEngine
 
 from .codex_routing import (
     _codex_oauth_context_cap,

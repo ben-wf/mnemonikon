@@ -196,3 +196,79 @@ def test_inventory_counts_shared_messages_and_retains_historical_tool_vectors(pr
         assert stats["indexed_chunks"] == 4 and stats["technical_chunks"] == 1
         assert stats["sources"]["hermes"] == stats["sources"]["codex"] == {"messages": 1, "covered": 1}
         assert measure(core.db_path, False, stop)["conversations"] == 1
+
+
+def test_replay_repair_keeps_original_references_and_retirement(profile):
+    from hermes_lcm.replay_cleanup import _repair_copy
+
+    directory, _, codex = profile
+    with closing(sqlite3.connect(directory / "lcm.db")) as db, db:
+        for i in range(8):
+            key = db.execute("""INSERT INTO lcm_message_rows(session_id,source,role,content,
+                    timestamp,ingested_at,tool_call_id) VALUES('sample','cli',?,?,?,?,?)""",
+                ("user" if i % 4 == 0 else "tool", f"Butterblume {i % 4}", i,
+                 10 if i < 4 else 20, None if i % 4 == 0 else str(i % 4))).lastrowid
+            if i % 4 == 0:
+                db.execute("INSERT INTO mnemonikon_history VALUES(?)", (key,))
+        db.execute("""INSERT INTO summary_nodes(session_id,summary,created_at)
+                      VALUES('sample','summary',18)""")
+    with MemoryCore(directory) as core:
+        items = ArchiveItems(core, ledger_history=True)
+        old = items._reference(core.message(key - 3))
+        original = items.fetch(ref=old)
+    with closing(sqlite3.connect(directory / "lcm.db")) as db:
+        assert _repair_copy(db)["rows"] == 4
+        with pytest.raises(ValueError):
+            _repair_copy(db)
+    with MemoryCore(directory) as core:
+        items = ArchiveItems(core, ledger_history=True)
+        assert items.fetch(ref=old) == original
+        assert items.fetch(ref=codex)["content"] == "Sonnenwind"
+        assert items.store.get_batch([key])[key]["replay_target"] == key - 4
+        assert items.store.get_session_count("sample") == 4
+        assert len(DesktopSearch(items).search(query="Butterblume")["hits"]) == 1
+        items.ledger_history = False
+        with pytest.raises(ItemError):
+            items.fetch(ref=old)
+        items.ledger_history = True
+        with items.store.write_transaction() as db:
+            db.execute("DELETE FROM lcm_message_rows WHERE session_id='sample'")
+            assert not db.execute("SELECT 1 FROM mnemonikon_replays").fetchall()
+        with pytest.raises(ItemError):
+            items.fetch(ref=old)
+
+
+def test_replay_proof_rejects_boundaries_and_partial_matches():
+    from collections import Counter
+    from hermes_lcm.replay_cleanup import _pairs
+
+    rows = [(i, i % 4, 10 if i < 4 else 20, None, False, False, False, True) for i in range(8)]
+    assert len(list(_pairs(rows, [19], set(), Counter()))) == 4
+    assert not list(_pairs(rows, [14], set(), Counter()))
+    assert not list(_pairs(rows, [19], {7}, Counter()))
+    for index, value in [(1, 42), (3, 10), (4, True), (5, True), (6, True)]:
+        changed = [list(r) for r in rows]
+        changed[6][index] = value
+        assert not list(_pairs(changed, [19], set(), Counter()))
+
+
+def test_replayed_desktop_job_needs_both_verified_receipts(profile):
+    from hermes_lcm.desktop_follow import _already_delivered
+
+    directory, _, _ = profile
+    with MemoryCore(directory) as core:
+        items = ArchiveItems(core, ledger_history=True)
+        db = items.store.connection
+        for role, stamp in (("user", 10), ("assistant", 11), ("user", 10)):
+            data = dict(role=role, timestamp=stamp, content="Probe")
+            key = items.store.append("sample", data, source="desktop")
+            with items.store.write_transaction() as writer:
+                writer.execute("UPDATE lcm_message_rows SET observed_at=? WHERE store_id=?", (stamp, key))
+            if role == "user" and db.execute("SELECT count(*) FROM mnemonikon_items WHERE source='hermes'").fetchone()[0]:
+                break
+            items.ingest(source="hermes", thread_id="sample", turn_id="turn", item_id=str(key), **data)
+        assert _already_delivered(db, key, "turn", 11)
+        assert not _already_delivered(db, key, "turn", 12)
+        with items.store.write_transaction() as writer:
+            writer.execute("UPDATE mnemonikon_items SET row_hash='bad' WHERE source='hermes'")
+        assert not _already_delivered(db, key, "turn", 11)

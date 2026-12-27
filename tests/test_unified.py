@@ -39,6 +39,76 @@ def profile(tmp_path):
     return directory, ref, codex
 
 
+def test_shared_service_checks_snapshot_while_hermes_opens_and_writes(tmp_path, profile, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from hermes_lcm import db_bootstrap as fts
+    from hermes_lcm.service_integrity import check_snapshot
+
+    directory, _, _ = profile
+    path = directory / "lcm.db"
+    archive_id = (directory / "archive-id").read_text()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DELETE FROM metadata WHERE key LIKE 'fts_integrity_checked_at:%'")
+    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
+    original = fts.check_external_content_fts_integrity
+    calls = []
+
+    def held(snapshot, spec):
+        assert snapshot.execute("PRAGMA database_list").fetchone()[2] == ""
+        calls.append(spec.table_name)
+        entered.set()
+        assert release.wait(10)
+        return original(snapshot, spec)
+
+    monkeypatch.setattr(fts, "check_external_content_fts_integrity", held)
+    monkeypatch.setattr(fts, "_dispatch_background_integrity_scan", lambda *a, **k: pytest.fail("live scan"))
+    monkeypatch.setenv("LCM_FTS_INTEGRITY_CHECK_INTERVAL_HOURS", "0")
+    with MemoryCore(directory, _service_snapshot_checks=True) as core, ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(check_snapshot, path, archive_id, stop)
+        try:
+            assert entered.wait(5)
+            engine = LCMEngine(config=LCMConfig(), hermes_home=str(tmp_path))
+            try:
+                key = engine._store.append("test", {"role": "user", "content": "Gletscher"}, source="cli")
+                assert core.message(key)["content"] == "Gletscher"
+            finally:
+                engine.shutdown()
+        finally:
+            release.set()
+        assert pending.result() == "current"
+        assert check_snapshot(path, archive_id, stop) == "current"
+        assert calls == ["messages_fts", "nodes_fts"]
+
+
+def test_shared_snapshot_refuses_wrong_binding_low_space_stop_and_failed_check(profile, monkeypatch):
+    import threading
+    from hermes_lcm import db_bootstrap as fts
+    from hermes_lcm import service_integrity as checks
+
+    directory, _, _ = profile
+    path, stop = directory / "lcm.db", threading.Event()
+    identity = (directory / "archive-id").read_text()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("DELETE FROM metadata WHERE key LIKE 'fts_integrity_checked_at:%'")
+        db.commit()
+        assert checks.check_snapshot(path, "wrong", stop) == "deferred"
+        with monkeypatch.context() as m:
+            m.setattr(checks.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+            assert checks.check_snapshot(path, identity, stop) == "deferred"
+        with monkeypatch.context() as m:
+            def cancel(*args):
+                stop.set()
+                return {"status": "pass"}
+            m.setattr(fts, "check_external_content_fts_integrity", cancel)
+            assert checks.check_snapshot(path, identity, stop) == "deferred"
+        stop.clear()
+        monkeypatch.setattr(fts, "check_external_content_fts_integrity", lambda *a: {"status": "fail"})
+        assert checks.check_snapshot(path, identity, stop) == "failed"
+        assert not db.execute("SELECT 1 FROM metadata WHERE key LIKE 'fts_integrity_checked_at:%'").fetchone()
+        assert db.execute("SELECT COUNT(*) FROM metadata WHERE key LIKE 'fts_integrity_failed:%'").fetchone()[0] == 2
+
+
 def test_bound_readers_and_retirement(tmp_path, profile):
     directory, ref, codex = profile
     check_profile(directory)

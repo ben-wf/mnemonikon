@@ -105,7 +105,8 @@ class MemoryCore:
     Session bias affects ranking only. This API is for trusted in-process callers.
     """
 
-    def __init__(self, profile_dir: str | Path, *, config: LCMConfig | None = None):
+    def __init__(self, profile_dir: str | Path, *, config: LCMConfig | None = None,
+                 _service_snapshot_checks: bool = False):
         if not str(profile_dir).strip():
             raise ValueError("profile_dir is required")
         self.profile_dir = Path(profile_dir).expanduser().absolute()
@@ -116,12 +117,12 @@ class MemoryCore:
             settings, database_path=str(self.db_path),
             local_qwen_home=settings.local_qwen_home or str(self.profile_dir),
         )
-        # FTS5's integrity command takes the SQLite writer lock. A detached
-        # scan can otherwise race subsequent schema and service startup writes.
+        # A shared service checks an isolated snapshot after accepting clients.
+        # Other owners still finish due checks before accepting writes.
         with foreground_integrity_checks():
             self._storage = ArchiveStorage(
                 self.db_path, self._config, str(self.profile_dir),
-                integrity_interval_hours=DEFAULT_INTEGRITY_CHECK_INTERVAL_HOURS,
+                integrity_interval_hours=-1 if _service_snapshot_checks else DEFAULT_INTEGRITY_CHECK_INTERVAL_HOURS,
             )
         self._closed = False
 

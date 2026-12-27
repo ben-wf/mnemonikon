@@ -129,6 +129,7 @@ class ProfileService:
         self.pending = set()
         self.wake = asyncio.Event()
         self.stop = threading.Event()
+        self.fts_check = "pending"
         self.inventory = Inventory(core.db_path, ledger_history, self.stop)
         if config.embedding_auto_index:
             from .service_vectors import PassageCache
@@ -152,6 +153,7 @@ class ProfileService:
             result["embedding_backend"] = runtime.backend
         if self.items.unified:
             result["unified"] = True
+            result["fts_check"] = self.fts_check
         if self.retention:
             result["deletion_sync"] = {name: self.sync_status.get(name, "starting") for name in self.retention}
         if self.config.embedding_auto_index:
@@ -323,12 +325,27 @@ class ProfileService:
             else:
                 delay = interval
 
+    async def check_shared_index(self, shutdown):
+        from .service_integrity import check_snapshot
+
+        while not shutdown.is_set():
+            result = await asyncio.to_thread(check_snapshot, self.items.core.db_path,
+                                             self.items.archive_id, self.stop)
+            if result != self.fts_check and result in ("failed", "deferred"):
+                print(f"Shared FTS integrity check: {result}", file=sys.stderr, flush=True)
+            self.fts_check = result
+            try:
+                await asyncio.wait_for(shutdown.wait(), timeout=900 if result == "deferred" else 3600)
+            except asyncio.TimeoutError:
+                pass
+
     async def run(self, sock, shutdown):
         server = await asyncio.start_unix_server(self.accept, sock=sock, limit=MAX_BYTES)
         sync = asyncio.create_task(self.sync_deletions()) if self.retention else None
         worker = asyncio.create_task(self.index()) if self.config.embedding_auto_index else None
         runtime = getattr(self.config, "_local_embedding_runtime", None)
         recovery = asyncio.create_task(self.maintain_worker(runtime, shutdown)) if runtime else None
+        check = asyncio.create_task(self.check_shared_index(shutdown)) if self.items.unified else None
         try:
             await shutdown.wait()
         finally:
@@ -345,6 +362,8 @@ class ProfileService:
                 await worker
             if recovery:
                 await recovery
+            if check:
+                await check
 
 
 async def serve(home, profile, *, qwen_home=None, ledger_history=False, retention=None):
@@ -357,7 +376,8 @@ async def serve(home, profile, *, qwen_home=None, ledger_history=False, retentio
         with _listener(home, profile) as (directory, sock):
             from .unified import check_profile
             check_profile(directory)
-            with MemoryCore(directory, config=config) as core, ExitStack() as cleanup:
+            shared = (directory / "archive-id").exists()
+            with MemoryCore(directory, config=config, _service_snapshot_checks=shared) as core, ExitStack() as cleanup:
                 if qwen_home:
                     from .local_embedding_runtime import LocalEmbeddingRuntime
                     from .embedding_provider import EmbeddingProviderError

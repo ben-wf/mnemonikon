@@ -1,6 +1,6 @@
 # Mnemonikon
 
-[Mnemonikon v2.5.1](https://github.com/ben-wf/mnemonikon/releases/tag/v2.5.1) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
+[Mnemonikon v2.5.2](https://github.com/ben-wf/mnemonikon/releases/tag/v2.5.2) · [Changes](CHANGELOG.md) · [Upgrading from Ledger](#migrate-from-hermes-lcm-ledger)
 
 Mnemonikon lets **Hermes and Codex remember conversations across apps on one Mac**.
 Ask Codex about a decision made in Hermes, then open the original message to
@@ -58,14 +58,14 @@ preceding major releases. As of December 2026, these are [macOS 27 Golden
 Gate, macOS 26 Tahoe and macOS 15 Sequoia](https://support.apple.com/en-us/109033).
 The list moves forward when Apple releases a new stable major version.
 
-The [Mac app](macOS/README.md) in v2.5.1 still targets macOS 14 at build
+The [Mac app](macOS/README.md) in v2.5.2 still targets macOS 14 at build
 time. It may run on Sonoma, but we no longer maintain compatibility with
 that release. Intel Macs are outside our build and test matrix.
 [Local Qwen search](docs/local-qwen.md) uses MLX on Apple Silicon.
 
 ## Install in Hermes
 
-Mnemonikon 2.5.1 requires **Hermes Agent 1.1.x**. Check with
+Mnemonikon 2.5.2 requires **Hermes Agent 1.1.x**. Check with
 `hermes --version` before updating. For Hermes 0.23.4 through 1.0.x,
 stay on [v2.4.0](https://github.com/ben-wf/mnemonikon/tree/v2.4.0)
 until the host is upgraded. Codex and the Mac app do not require Hermes.
@@ -230,15 +230,15 @@ build use the same files. Choose **one** method. If you already have this
 release in place, reuse it. Keep the folder separate from the Hermes
 plugin installation so that updating Hermes cannot move the Codex tools.
 
-- **ZIP** — [download v2.5.1](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.5.1.zip),
+- **ZIP** — [download v2.5.2](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.5.2.zip),
   extract it and place the folder containing `__init__.py` at
-  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.5.1` to `mnemonikon`.
+  `~/GitHub/mnemonikon`. Rename `mnemonikon-2.5.2` to `mnemonikon`.
 - **Git** — clone the tagged revision into a new directory.
 
 ```bash
 mkdir -p "$HOME/GitHub"
 cd "$HOME/GitHub"
-git clone --branch v2.5.1 https://github.com/ben-wf/mnemonikon.git mnemonikon
+git clone --branch v2.5.2 https://github.com/ben-wf/mnemonikon.git mnemonikon
 ```
 
 For either method, run module commands from the **parent** of `mnemonikon`.
@@ -314,6 +314,12 @@ before enabling either worker.
 
 ## Shared memory timeouts
 
+For a unified archive, update **both** the Hermes plugin and the local
+service to 2.5.2 or later. The service checks the full-text indexes on a
+private temporary SQLite snapshot after startup. Hermes can register while
+the check runs. Allow space for a database copy plus a safety margin.
+See [shared index checks and gateway recovery](docs/operator-guide.md#shared-index-checks).
+
 **Existing installations can keep the standard host settings.** Update both
 the installed Hermes plugin and the Mnemonikon code used by Codex. The two
 copies may live in different directories. Older versions used a 1.5-second
@@ -387,7 +393,7 @@ service. With separate archives the bridge copies eligible turns.
 
 Already installed? See [Update Mnemonikon in Codex](#update-mnemonikon-in-codex).
 
-Mnemonikon v2.5.1 ships a local MCP server and hooks. It has no
+Mnemonikon v2.5.2 ships a local MCP server and hooks. It has no
 [Codex plugin manifest](https://developers.openai.com/codex/plugins/build/),
 so `codex plugin add` cannot install this release. [Get the source files](#get-the-source-files)
 and [start the service](#start-the-local-service) first. Hermes is optional.
@@ -619,7 +625,7 @@ Codex itself, models, the Python environment and your archive stay in place.
    and a dedicated copy of the release at `~/.mnemonikon/runtime/mnemonikon`.
    Use Python 3.14 and the macOS command line tools. To manage the app,
    install it at `~/Applications/Mnemonikon.app` and keep Swift 6 available.
-2. For a new installation, extract the [release ZIP](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.5.1.zip)
+2. For a new installation, extract the [release ZIP](https://github.com/ben-wf/mnemonikon/archive/refs/tags/v2.5.2.zip)
    there, renaming the extracted folder to `mnemonikon`. Use a clean copy
    with no Git metadata or local files. Back up any existing installation
    before changing paths. [Migration and verification](docs/mac-updates.md)
@@ -670,7 +676,7 @@ Check coverage by source in the macOS app.
 
 ## Hermes retrieval reference
 
-**mnemonikon v2.5.1 (15 tools)** exposes the base tools through the active
+**mnemonikon v2.5.2 (15 tools)** exposes the base tools through the active
 LCM engine. On Hermes 1.1.0, Plugin Doctor counts standalone registrations
 and can warn about 15 missing tools even when the engine is active.
 In a fresh session with the context engine toolset enabled, run `lcm_status`

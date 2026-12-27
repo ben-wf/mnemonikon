@@ -238,7 +238,7 @@ Example from hosts that include the engine tools in the plugin count:
 
 ```text
 Plugins (1):
-  ✓ mnemonikon v2.5.1 (15 tools)
+  ✓ mnemonikon v2.5.2 (15 tools)
 
 Provider Plugins:
   Context Engine: lcm
@@ -260,6 +260,35 @@ The product-owned recall policy is injected through the host's ephemeral
 session. It does not modify the system prompt or activate when another context
 engine is serving the turn. Its canonical file and digest source is
 `skills/mnemonikon/references/recall-policy.md`.
+
+## Shared index checks
+
+With a bound unified archive, the service owns periodic FTS5 checks.
+The plugin and service still check the schema on open. The service accepts
+clients before checking a consistent temporary snapshot. This keeps the
+FTS5 integrity command off the live writer connection. SQLite discards the
+anonymous copy on close. External payload files are not copied.
+
+Check `fts_check` in the [service status](../README.md#start-the-local-service).
+The service checks whether a scan is due at startup and hourly thereafter.
+Each index is due after 24 hours.
+
+- `pending` means the first check is in progress. `current` means both
+  indexes have passed within the interval.
+- `deferred` means the scan could not finish. The service retries after
+  15 minutes. Keep temporary disk space for the database plus the larger
+  of 25% of its size or 512 MiB. Check disk space and SQLite contention
+  if this persists. An interrupted scan never records a successful check.
+- `failed` means an index needs attention. Inspect `/lcm doctor` and back
+  up the archive before considering an explicit repair.
+
+Upgrade both components. The Hermes-only startup interval setting
+does not control unified profiles. Standalone archives keep their existing
+checks. A gateway plugin load timeout is separate from the search timeouts.
+After a timeout, reload the gateway plugins or restart Hermes when idle.
+Check the running gateway's `/plugins` listing and the new log entry
+`registered context engine: lcm`. Verify `lcm_status` in a fresh session.
+An enabled plugin in the configuration alone does not confirm registration.
 
 ## Troubleshooting
 

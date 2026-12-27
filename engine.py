@@ -727,7 +727,12 @@ class LCMEngine(HostContextMixin, CompactionMixin, ResetStateMixin, ReconcileMix
         self._adaptive_retrieval = storage.adaptive_retrieval
 
     def _bind_storage(self, db_path: str | Path, hermes_home: str = "") -> None:
-        storage = ArchiveStorage(db_path, self._config, hermes_home)
+        # The shared service owns periodic checks. Even a background FTS5
+        # check on the live file would block the other process's startup.
+        from .unified import binding
+        shared = binding(hermes_home or Path.home() / ".hermes")
+        storage = ArchiveStorage(db_path, self._config, hermes_home,
+                                 integrity_interval_hours=-1 if shared else None)
         try:
             from .unified import scope
             storage.messages.unified = scope(storage.messages.connection, writer=True)

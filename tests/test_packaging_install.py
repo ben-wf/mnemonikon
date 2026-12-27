@@ -445,7 +445,7 @@ def test_plugin_entrypoint_registers_lcm_context_engine():
     identity = engine.get_status()["runtime_identity"]
     repo_root = Path(__file__).resolve().parent.parent
     assert identity["plugin_name"] == "mnemonikon"
-    assert identity["plugin_version"] == "2.5.1"
+    assert identity["plugin_version"] == "2.5.2"
     assert Path(identity["plugin_path"]) == repo_root
     assert identity["database_path_source"] in {"config.database_path", "hermes_home", "default_home"}
     assert identity["plugin_git_commit"]
@@ -456,6 +456,25 @@ def test_plugin_entrypoint_registers_lcm_context_engine():
 
     tool_names = {schema["name"] for schema in engine.get_tool_schemas()}
     assert EXPECTED_LCM_TOOLS.issubset(tool_names)
+
+
+def test_timed_out_host_cannot_start_followers_or_report_success():
+    import pytest
+
+    module = _load_plugin_entrypoint_module("hermes_lcm_rejected_registration")
+
+    class Abandoned:
+        def register_context_engine(self, engine):
+            self.engine = engine
+            return None
+
+        def on_unload(self, callback):
+            raise AssertionError("no worker to stop")
+
+    ctx = Abandoned()
+    with pytest.raises(RuntimeError, match="declined"):
+        module.register(ctx)
+    assert ctx.engine._store.connection is None
 
 
 def test_plugin_entrypoint_registers_declared_lcm_tools():

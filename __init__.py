@@ -427,7 +427,13 @@ def _register(ctx):
     bridge = configured_bridge(ctx, engine)
     if bridge and bridge.full:
         engine._mnemonikon_bridge = bridge
-    ctx.register_context_engine(engine)
+    registration = ctx.register_context_engine(engine)
+    on_unload = getattr(ctx, "on_unload", None)
+    # Lifecycle-aware Hermes returns a registration handle. A timed-out
+    # loader can still finish opening SQLite, but its registrations are ignored.
+    if callable(on_unload) and registration is None:
+        engine.shutdown()
+        raise RuntimeError("Hermes declined the LCM context engine registration")
     if bridge and bridge.full and (bridge.desktop_sync_after is not None or bridge.cli or bridge.owners):
         from .desktop_follow import start as start_desktop_follow
         engine._desktop_follow_stop = start_desktop_follow(
@@ -438,6 +444,13 @@ def _register(ctx):
             and config.embedding_provider == "local-qwen" and str(engine._store.db_path) != ":memory:"):
         from .embedding_follow import start_following
         engine._embedding_follow_stop = start_following(engine._store.db_path, config)
+
+    if callable(on_unload):
+        # Existing sessions can still borrow storage after a hot reload.
+        for attr in ("_desktop_follow_stop", "_embedding_follow_stop"):
+            stop = getattr(engine, attr, None)
+            if stop is not None and on_unload(stop.set) is None:
+                stop.set()
 
     register_rpc = getattr(ctx, "register_rpc", None)
     if callable(register_rpc):

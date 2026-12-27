@@ -2,6 +2,11 @@
 
 Mnemonikon continues Benjamin Wittorf’s Hermes LCM Ledger fork of [Hermes-LCM](https://github.com/stephenschoettler/hermes-lcm) by Stephen Schoettler and contributors. The entries through v1.1.4 cover Ledger. [Original Ledger storage changes in upstream PR #589](https://github.com/stephenschoettler/hermes-lcm/pull/589)
 
+## v2.5.2 - 2026-12-27
+
+- Check unified full-text indexes on a private SQLite snapshot after service startup. Report check status and retry deferred scans.
+- Stop background workers on plugin unload and reject abandoned Hermes registrations before starting workers.
+
 ## v2.5.1 - 2026-12-24
 
 - Apply a reviewed replay plan with a verified pre-repair backup and transaction checks. Routine updates leave history untouched.
